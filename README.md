@@ -1,0 +1,136 @@
+# claude-handoff
+
+Persistent working memory for [Claude Code](https://claude.com/claude-code): one automatically maintained handoff per git branch, plus shared project knowledge available on every branch.
+
+The plugin records each turn, periodically folds the accumulation into concise Markdown with a background model call, and injects the result into future sessions. Nothing is written into your repository.
+
+This is a port of [`pi-handoff`](https://github.com/FleetingEcho/pi-handoff) and uses the same on-disk format, so a handoff written by pi, OpenCode, or Codex is readable here and vice versa.
+
+## Install
+
+```bash
+git clone https://github.com/FleetingEcho/claude-handoff.git ~/src/claude-handoff
+cd ~/src/claude-handoff && npm install && npm run build
+```
+
+Then, in Claude Code:
+
+```
+/plugin marketplace add ~/src/claude-handoff
+/plugin install claude-handoff@claude-handoff
+```
+
+Restart Claude Code. Requirements: Node 18+ on the `PATH` that hooks inherit, and a working `claude` CLI (the plugin reuses your existing login for its background summaries — no API key needed).
+
+## How memory is organized
+
+Three kinds of memory with different lifetimes:
+
+| Memory | Scope | Purpose |
+|---|---|---|
+| `handoff.md` | Current branch | Goal, progress, decisions, active files, and next steps |
+| Project knowledge | Every branch | Reviewed architecture, conventions, workflows, reusable decisions, and pitfalls |
+| Pinned rules | Every branch | Hard rules and explicit preferences that automated summaries must never rewrite |
+
+Each git branch has an independent `handoff.md`, so `main`, `feature/auth`, and `fix/payment` never contaminate each other's task state. Switching branches switches handoffs automatically. Project knowledge and pins live in `project.md` and are injected on every branch. Outside a git repository, one `default` branch is used.
+
+Everything lives outside the repo:
+
+```text
+~/.agent/agent-handoff/<project>/
+├── project.md
+├── project-candidates.json
+├── project-meta.json
+└── <branch>/
+    ├── handoff.md
+    ├── events.jsonl
+    ├── meta.json
+    └── agent-state.json
+```
+
+## Everyday use
+
+Normally, just work. Every turn is recorded; a background refresh runs roughly every three turns, sooner when a large amount of material accumulates, and again before context compaction. Buffered events are durable on disk, so quitting never has to wait for a model call.
+
+On the next session, start with "keep going" or "what's left?" — the previous branch handoff is already in context.
+
+## Commands
+
+```text
+/handoff status                     current branch, pending events, review queue
+/handoff show                       print the handoff, project knowledge, and pins
+/handoff flush                      fold pending events into handoff.md now
+/handoff clear                      start a fresh handoff for a new task
+/handoff pin <rule>                 add a hard rule summaries may never rewrite
+/handoff unpin <text>               remove a pinned rule
+/handoff project                    review pending project-knowledge suggestions
+/handoff project refresh [--all]    mine changed branch handoffs for suggestions
+/handoff project show               print reviewed project knowledge
+/handoff project accept <n|id>      apply a suggestion to project.md
+/handoff project reject <n|id>      discard a suggestion
+/handoff project add [section] <s>  add project knowledge directly
+/handoff project forget <text>      remove a project-knowledge fact
+```
+
+The same surface is available outside Claude Code as `node dist/main.js <command>`.
+
+## Shared project knowledge
+
+Run `/handoff project refresh`, then `/handoff project` to review. Refresh only calls the model for branch handoffs that changed since the last scan, works in bounded batches, and checkpoints each batch — an interrupted scan resumes instead of re-paying. Deleted and archived branch stores are skipped unless you pass `--all`.
+
+Review shows the exact change, the evidence, the source branches, and a stable id before anything is applied. Project knowledge is never written silently; `handoff.md` is.
+
+Sections available to `project add`: `Project Overview`, `Architecture`, `Conventions`, `Workflows`, `Decisions`, `Pitfalls`.
+
+## Pins vs. project knowledge
+
+Project knowledge is maintainable, ordinary project fact ("tests run with `bun test`", "auth is centralised in `lib/authz.ts`"). Pinned rules are hard constraints that no automated summary may touch ("never edit generated files", "the staging DB is read-only").
+
+> Project knowledge is *how this project usually works*.
+> Pinned rules are *what must be true regardless*.
+
+## Configuration
+
+All optional, read from the environment of the Claude Code process:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `AGENT_HANDOFF_DIR` | `~/.agent/agent-handoff` | Store root, shared with the other handoff ports |
+| `CLAUDE_HANDOFF_MODEL` | the CLI's default | Model used for background summaries, e.g. `haiku` |
+| `CLAUDE_HANDOFF_CLI` | `claude` | Absolute path to the CLI, when it is not on the hooks' `PATH` |
+| `CLAUDE_HANDOFF_THRESHOLD_TURNS` | `3` | Turns of material before an automatic refresh |
+| `CLAUDE_HANDOFF_THRESHOLD_CHARS` | `8000` | Character safety valve for unusually large turns |
+| `CLAUDE_HANDOFF_TIMEOUT_MS` | `180000` | Timeout for one summarization call |
+| `CLAUDE_HANDOFF_DEBUG` | unset | Log hook and refresh activity to stderr |
+
+## How it works
+
+Claude Code hooks are separate short-lived processes, so this port differs from the in-process pi extension in three places. Everything else — the store, the document contract, the summarizer prompts, the review workflow — is the original code.
+
+**Collection.** Instead of buffering agent events in memory, the `Stop` hook reads the session transcript JSONL that Claude Code already maintains, from a byte cursor, and appends one redacted, bounded event per turn. Tool calls are matched to their results by id, so only writes that actually succeeded are recorded as changed files. A missed hook invocation is recovered on the next one rather than losing a turn.
+
+**Summarization.** There is no session model handle to borrow, so refreshes shell out to `claude -p` with `--max-turns 1`. That reuses your existing login and follows your account, at the cost of a subprocess. The child gets `CLAUDE_HANDOFF_CHILD=1` in its environment and every hook exits immediately when it sees that, so a summarization never records or summarizes itself.
+
+**Scheduling.** pi serialized refreshes in an in-process queue; here the queue is a lock file in the branch store with PID and age-based staleness detection. Refreshes run in a detached background process, so no hook ever blocks a turn, compaction, or quit. Events stay durable in `events.jsonl` regardless, so a skipped or failed refresh only delays a fold — it never loses material.
+
+**Injection.** pi rewrote the message array on every request. A hook cannot, so the documents are supplied as context at `SessionStart` (which also covers resume, `/clear`, and the session that continues after a compaction) and again on a prompt whenever a background refresh has actually changed them.
+
+There is no status line: Claude Code has no plugin-contributed status line, and the pi extension did not use one either.
+
+## Reliability
+
+Carried over from pi-handoff unchanged:
+
+- Files are replaced atomically; a partial write cannot corrupt a document.
+- Short-lived file locks coordinate writers across processes.
+- A refresh that lands on a document another session already updated is discarded rather than overwriting it; its events stay pending.
+- The refresh cursor advances only over events actually handed to the model.
+- Corrupt JSON is recovered where possible; a corrupt transcript line is skipped, not fatal.
+- Secrets are filtered on write, before every model call, and again on the model's output.
+- Every persisted file is capped and trimmed: `events.jsonl` at 1,000 lines or 4 MB, the handoff at 24,000 characters (compressed section by section, so "Next Steps" is never the part that gets cut).
+
+Hooks are best-effort by construction: any failure is swallowed and the process exits 0. This plugin will never be the reason a session breaks.
+
+## License
+
+MIT

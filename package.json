@@ -1,0 +1,52 @@
+{
+	"name": "@fleetingecho/claude-handoff",
+	"version": "1.0.0",
+	"description": "Automatic per-branch handoffs and reviewed project-wide knowledge for Claude Code, stored outside the repository and shared with pi-handoff.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/FleetingEcho/claude-handoff.git"
+	},
+	"homepage": "https://github.com/FleetingEcho/claude-handoff#readme",
+	"bugs": {
+		"url": "https://github.com/FleetingEcho/claude-handoff/issues"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"files": [
+		"dist",
+		"src",
+		"hooks",
+		"commands",
+		"skills",
+		".claude-plugin",
+		"README.md",
+		"DESIGN.md",
+		"scripts"
+	],
+	"keywords": [
+		"claude-code",
+		"claude-code-plugin",
+		"handoff",
+		"memory",
+		"coding-agent"
+	],
+	"bin": {
+		"claude-handoff": "dist/main.js"
+	},
+	"//dependencies": "None at runtime: the plugin uses only the Node standard library and the `claude` CLI the user already has installed.",
+	"scripts": {
+		"build": "tsc && node scripts/postbuild.mjs",
+		"typecheck": "tsc --noEmit",
+		"check": "npm run typecheck && npm run build",
+		"prepublishOnly": "npm run check"
+	},
+	"devDependencies": {
+		"@types/node": "^24.0.0",
+		"typescript": "^5.9.0"
+	},
+	"engines": {
+		"node": ">=18"
+	}
+}

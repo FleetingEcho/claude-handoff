@@ -1,0 +1,160 @@
+/**
+ * Hook dispatcher.
+ *
+ * Every handler is best-effort: a handoff plugin must never be the reason a
+ * session fails, so all failures are swallowed and the process exits 0 with no
+ * output. Nothing here blocks on a model call — the only expensive work is
+ * handed to a detached background process.
+ */
+
+import { detectBranch, resolveProjectRoot } from "./git";
+import { buildInjection } from "./context";
+import { readHookState, updateHookState } from "./hookstate";
+import { isChildProcess } from "./llm";
+import { pendingStats, shouldAutoRefresh, spawnBackgroundRefresh } from "./refresh";
+import { HandoffStore, migrateProjectKey } from "./store";
+import { collectSince } from "./transcript";
+
+/** The subset of the hook payload this plugin uses. */
+export interface HookInput {
+	hook_event_name?: string;
+	session_id?: string;
+	transcript_path?: string | null;
+	cwd?: string;
+	source?: string;
+	trigger?: string;
+	reason?: string;
+}
+
+const DEBUG = () => !!process.env.CLAUDE_HANDOFF_DEBUG;
+
+function debug(message: string): void {
+	if (DEBUG()) process.stderr.write(`[claude-handoff] ${message}\n`);
+}
+
+function openStore(cwd: string): { store: HandoffStore; projectRoot: string; branch: string } {
+	const projectRoot = resolveProjectRoot(cwd);
+	migrateProjectKey(cwd, projectRoot);
+	const branch = detectBranch(projectRoot);
+	const store = HandoffStore.forCwdAndBranch(projectRoot, branch);
+	store.initSync();
+	return { store, projectRoot, branch };
+}
+
+/** Emit context back to Claude Code. */
+function emitContext(event: string, text: string): void {
+	process.stdout.write(
+		`${JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`,
+	);
+}
+
+/**
+ * Read whatever the transcript gained since the last hook and append it as one
+ * durable event. Returns true when something was recorded.
+ */
+function collectTurn(store: HandoffStore, input: HookInput): boolean {
+	const path = input.transcript_path;
+	if (!path) return false;
+	const state = readHookState(store.root);
+	const collected = collectSince(path, state.transcripts[path]);
+	if (!collected) return false;
+
+	// Advance the cursor even for an empty read: those bytes are accounted for.
+	updateHookState(store.root, (s) => {
+		s.transcripts[path] = collected.next;
+	});
+	if (!collected.turn.any) return false;
+
+	store.appendEvent({
+		sessionId: input.session_id ?? store.meta.sessionId,
+		turn: store.meta.eventLineCount,
+		type: "turn_end",
+		excerpts: collected.turn.excerpts,
+		changedFiles: collected.turn.changedFiles,
+	});
+	debug(`collected ${collected.turn.excerpts.length} excerpts, ${collected.turn.changedFiles.length} changed files`);
+	return true;
+}
+
+export async function runHook(input: HookInput, entry: string): Promise<void> {
+	// A summarization runs inside its own Claude Code session and fires these
+	// same hooks. Without this guard the plugin would record and summarize its
+	// own summarizing, forever.
+	if (isChildProcess()) return;
+
+	const event = input.hook_event_name ?? "";
+	const cwd = input.cwd || process.cwd();
+	const { store } = openStore(cwd);
+
+	switch (event) {
+		case "SessionStart": {
+			// Fires for startup, resume, /clear, and the session that continues
+			// after a compaction — every point where context was just rebuilt.
+			const injection = buildInjection(store);
+			if (!injection) return;
+			emitContext("SessionStart", injection.text);
+			updateHookState(store.root, (s) => {
+				s.injected[input.session_id ?? "unknown"] = injection.hash;
+			});
+			return;
+		}
+
+		case "UserPromptSubmit": {
+			// Re-inject only when a background refresh has actually changed the
+			// documents; repeating identical context on every prompt is pure cost.
+			const injection = buildInjection(store);
+			if (!injection) return;
+			const key = input.session_id ?? "unknown";
+			if (readHookState(store.root).injected[key] === injection.hash) return;
+			emitContext("UserPromptSubmit", injection.text);
+			updateHookState(store.root, (s) => {
+				s.injected[key] = injection.hash;
+			});
+			return;
+		}
+
+		case "Stop": {
+			collectTurn(store, input);
+			if (shouldAutoRefresh(pendingStats(store))) spawnBackgroundRefresh(cwd, entry);
+			return;
+		}
+
+		case "PreCompact": {
+			// Last chance to durably capture what is about to leave the context
+			// window. The fold itself runs detached so compaction is not delayed.
+			collectTurn(store, input);
+			if (pendingStats(store).turns > 0) spawnBackgroundRefresh(cwd, entry);
+			return;
+		}
+
+		case "SessionEnd": {
+			// Must return fast; collecting is pure file I/O and the fold is detached.
+			collectTurn(store, input);
+			if (pendingStats(store).turns > 0) spawnBackgroundRefresh(cwd, entry);
+			return;
+		}
+
+		default:
+			return;
+	}
+}
+
+/** Read the hook payload from stdin. */
+export function readStdin(): Promise<string> {
+	return new Promise((resolve) => {
+		let data = "";
+		const timer = setTimeout(() => resolve(data), 5_000);
+		process.stdin.setEncoding("utf8");
+		process.stdin.on("data", (chunk) => {
+			data += chunk;
+		});
+		process.stdin.on("end", () => {
+			clearTimeout(timer);
+			resolve(data);
+		});
+		process.stdin.on("error", () => {
+			clearTimeout(timer);
+			resolve(data);
+		});
+	});
+}

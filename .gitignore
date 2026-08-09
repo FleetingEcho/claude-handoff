@@ -1,0 +1,7 @@
+node_modules/
+*.log
+.DS_Store
+
+# dist/ is intentionally NOT ignored: plugin marketplaces install this
+# repository as-is, without running a build step, so the compiled entry point
+# has to be committed alongside the sources.

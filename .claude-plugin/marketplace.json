@@ -1,0 +1,20 @@
+{
+	"name": "claude-handoff",
+	"owner": {
+		"name": "FleetingEcho"
+	},
+	"metadata": {
+		"description": "Persistent branch handoffs and reviewed project knowledge for Claude Code"
+	},
+	"plugins": [
+		{
+			"name": "claude-handoff",
+			"source": "./",
+			"description": "Automatic per-branch handoffs and reviewed project-wide knowledge, stored outside the repository and shared with pi-handoff.",
+			"version": "1.0.0",
+			"license": "MIT",
+			"category": "workflow",
+			"keywords": ["handoff", "memory", "context", "branch", "knowledge"]
+		}
+	]
+}
