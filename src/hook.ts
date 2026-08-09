@@ -139,22 +139,40 @@ export async function runHook(input: HookInput, entry: string): Promise<void> {
 	}
 }
 
-/** Read the hook payload from stdin. */
+/**
+ * Read the hook payload from stdin.
+ *
+ * stdin is destroyed as soon as the payload is in hand. A host that writes the
+ * JSON but leaves the pipe open would otherwise keep this process alive as an
+ * active handle until its own hook timeout expired — turning a few milliseconds
+ * of work into a visible stall on every single turn.
+ */
 export function readStdin(): Promise<string> {
 	return new Promise((resolve) => {
 		let data = "";
-		const timer = setTimeout(() => resolve(data), 5_000);
+		const done = () => {
+			clearTimeout(timer);
+			process.stdin.destroy();
+			resolve(data);
+		};
+		// Cap the wait, but never let the cap itself hold the event loop open.
+		const timer = setTimeout(done, 5_000);
+		timer.unref?.();
 		process.stdin.setEncoding("utf8");
 		process.stdin.on("data", (chunk) => {
 			data += chunk;
+			// The payload is exactly one JSON object, so a successful parse means
+			// we already have all of it. Returning here instead of waiting for EOF
+			// is what keeps the hook instant on a host that never closes the pipe.
+			if (!data.trimStart().startsWith("{")) return;
+			try {
+				JSON.parse(data);
+				done();
+			} catch {
+				// still a partial payload — keep reading
+			}
 		});
-		process.stdin.on("end", () => {
-			clearTimeout(timer);
-			resolve(data);
-		});
-		process.stdin.on("error", () => {
-			clearTimeout(timer);
-			resolve(data);
-		});
+		process.stdin.on("end", done);
+		process.stdin.on("error", done);
 	});
 }
