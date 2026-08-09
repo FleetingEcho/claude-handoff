@@ -8,19 +8,55 @@ This is a port of [`pi-handoff`](https://github.com/FleetingEcho/pi-handoff) and
 
 ## Install
 
+From your shell:
+
 ```bash
-git clone https://github.com/FleetingEcho/claude-handoff.git ~/src/claude-handoff
-cd ~/src/claude-handoff && npm install && npm run build
+claude plugin marketplace add FleetingEcho/claude-handoff
+claude plugin install claude-handoff@claude-handoff
 ```
 
-Then, in Claude Code:
+Or from inside Claude Code, with the same two arguments:
 
 ```
-/plugin marketplace add ~/src/claude-handoff
+/plugin marketplace add FleetingEcho/claude-handoff
 /plugin install claude-handoff@claude-handoff
 ```
 
-Restart Claude Code. Requirements: Node 18+ on the `PATH` that hooks inherit, and a working `claude` CLI (the plugin reuses your existing login for its background summaries — no API key needed).
+Restart Claude Code, then run `/handoff status` to confirm it is live.
+
+There is no build step: the compiled entry point ships in the repository, so the marketplace install is everything.
+
+**Requirements**
+
+- Node 18 or newer, on the `PATH` that hook processes inherit.
+- The `claude` CLI itself — background summaries run through `claude -p`, reusing your existing login. No API key, no extra configuration. If `claude` is not on the hooks' `PATH`, set `CLAUDE_HANDOFF_CLI` to its absolute path.
+
+**Update**
+
+```bash
+claude plugin marketplace update claude-handoff
+claude plugin update claude-handoff
+```
+
+Restart Claude Code to apply.
+
+**Uninstall**
+
+```bash
+claude plugin uninstall claude-handoff
+claude plugin marketplace remove claude-handoff
+```
+
+Your handoffs are not deleted — they live outside the plugin, under `~/.agent/agent-handoff/`. Remove that directory too if you want them gone.
+
+**From source**
+
+```bash
+git clone git@github.com:FleetingEcho/claude-handoff.git
+cd claude-handoff && npm install && npm run build
+claude plugin marketplace add ./           # or the absolute path
+claude plugin install claude-handoff@claude-handoff
+```
 
 ## How memory is organized
 

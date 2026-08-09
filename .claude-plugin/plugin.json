@@ -8,8 +8,5 @@
 	"homepage": "https://github.com/FleetingEcho/claude-handoff#readme",
 	"repository": "https://github.com/FleetingEcho/claude-handoff",
 	"license": "MIT",
-	"keywords": ["handoff", "memory", "context", "branch", "knowledge"],
-	"commands": "./commands",
-	"skills": "./skills",
-	"hooks": "./hooks/hooks.json"
+	"keywords": ["handoff", "memory", "context", "branch", "knowledge"]
 }
