@@ -149,7 +149,7 @@ Claude Code hooks are separate short-lived processes, so this port differs from 
 
 **Scheduling.** pi serialized refreshes in an in-process queue; here the queue is a lock file in the branch store with PID and age-based staleness detection. Refreshes run in a detached background process, so no hook ever blocks a turn, compaction, or quit. Events stay durable in `events.jsonl` regardless, so a skipped or failed refresh only delays a fold — it never loses material.
 
-**Injection.** pi rewrote the message array on every request. A hook cannot, so the documents are supplied as context at `SessionStart` (which also covers resume, `/clear`, and the session that continues after a compaction) and again on a prompt whenever a background refresh has actually changed them.
+**Injection.** pi rewrote the message array on every request; hook context is *appended* to the conversation permanently instead, so it must be injected sparingly. The documents are supplied at `SessionStart` — which also covers resume, `/clear`, and the session that continues after a compaction — and at most once more, on the first prompt, if `SessionStart` had nothing to give because the store was still empty. Re-injecting on every change was measured at ~94k tokens of duplicated context across a 60-turn session, and mid-session the model has already lived through the work the handoff summarises.
 
 There is no status line: Claude Code has no plugin-contributed status line, and the pi extension did not use one either.
 

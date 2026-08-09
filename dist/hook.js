@@ -85,13 +85,23 @@ async function runHook(input, entry) {
             return;
         }
         case "UserPromptSubmit": {
-            // Re-inject only when a background refresh has actually changed the
-            // documents; repeating identical context on every prompt is pure cost.
+            // Inject at most ONCE per session here, and only when SessionStart had
+            // nothing to give (a store that was still empty then, or a hook that
+            // did not fire).
+            //
+            // Deliberately NOT "re-inject whenever the documents changed": hook
+            // context is appended to the conversation permanently, unlike pi's
+            // per-request message rewrite. Since a refresh lands every few turns,
+            // change-triggered injection re-appends the whole handoff ~20 times in
+            // a 60-turn session — measured at ~94k tokens of duplicated context,
+            // which then forces the compaction that triggers further refreshes.
+            // Mid-session the model already lived through the work the handoff
+            // summarises, so the copy buys nothing.
+            const key = input.session_id ?? "unknown";
+            if ((0, hookstate_1.readHookState)(store.root).injected[key])
+                return;
             const injection = (0, context_1.buildInjection)(store);
             if (!injection)
-                return;
-            const key = input.session_id ?? "unknown";
-            if ((0, hookstate_1.readHookState)(store.root).injected[key] === injection.hash)
                 return;
             emitContext("UserPromptSubmit", injection.text);
             (0, hookstate_1.updateHookState)(store.root, (s) => {

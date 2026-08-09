@@ -53,7 +53,7 @@ pi 版本是进程内扩展，可以直接在内存里缓存 agent 事件。Clau
 | Hook 事件 | 插件做什么 |
 |---|---|
 | `SessionStart` | 把 branch handoff、project knowledge 和 pinned rules 作为上下文注入 |
-| `UserPromptSubmit` | 只有当后台 refresh 真正改动过文档时才重新注入，避免每轮重复付费 |
+| `UserPromptSubmit` | 仅当本会话还没有注入过时补一次（`SessionStart` 时 store 还是空的情况）|
 | `Stop` | 读取本轮新增的会话记录，脱敏、限长后追加一条 `turn_end` event，并检查是否达到自动 refresh 条件 |
 | `PreCompact` | 上下文压缩前强制收集并触发 refresh，避免重要状态只留在旧上下文里 |
 | `SessionEnd` | 收尾收集；只做文件 I/O，不阻塞退出 |
