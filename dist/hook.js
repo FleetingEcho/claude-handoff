@@ -10,6 +10,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runHook = runHook;
 exports.readStdin = readStdin;
+const node_path_1 = require("node:path");
 const git_1 = require("./git");
 const context_1 = require("./context");
 const hookstate_1 = require("./hookstate");
@@ -37,8 +38,13 @@ function emitContext(event, text) {
 /**
  * Read whatever the transcript gained since the last hook and append it as one
  * durable event. Returns true when something was recorded.
+ *
+ * `discard` still reads and still advances the cursor, but records nothing —
+ * that is how a pause works here. Leaving the cursor behind instead would mean
+ * the first hook after `resume` reads the whole paused stretch back in, which
+ * is exactly the content the user asked to leave out.
  */
-function collectTurn(store, input) {
+function collectTurn(store, input, discard = false) {
     const path = input.transcript_path;
     if (!path)
         return false;
@@ -50,7 +56,7 @@ function collectTurn(store, input) {
     (0, hookstate_1.updateHookState)(store.root, (s) => {
         s.transcripts[path] = collected.next;
     });
-    if (!collected.turn.any)
+    if (discard || !collected.turn.any)
         return false;
     store.appendEvent({
         sessionId: input.session_id ?? store.meta.sessionId,
@@ -71,6 +77,9 @@ async function runHook(input, entry) {
     const event = input.hook_event_name ?? "";
     const cwd = input.cwd || process.cwd();
     const { store } = openStore(cwd);
+    // A user-requested pause mutes RECORDING only. Injection still runs below,
+    // so the agent keeps reading the documents it must not currently write.
+    const paused = (0, hookstate_1.isPausedForSession)((0, node_path_1.dirname)(store.root), input.session_id);
     switch (event) {
         case "SessionStart": {
             // Fires for startup, resume, /clear, and the session that continues
@@ -110,23 +119,26 @@ async function runHook(input, entry) {
             return;
         }
         case "Stop": {
-            collectTurn(store, input);
-            if ((0, refresh_1.shouldAutoRefresh)((0, refresh_1.pendingStats)(store)))
+            // Paused: read the turn only to move the cursor past it, and fold
+            // nothing. Events buffered before the pause stay durable in
+            // events.jsonl and fold in once recording resumes.
+            collectTurn(store, input, paused);
+            if (!paused && (0, refresh_1.shouldAutoRefresh)((0, refresh_1.pendingStats)(store)))
                 (0, refresh_1.spawnBackgroundRefresh)(cwd, entry);
             return;
         }
         case "PreCompact": {
             // Last chance to durably capture what is about to leave the context
             // window. The fold itself runs detached so compaction is not delayed.
-            collectTurn(store, input);
-            if ((0, refresh_1.pendingStats)(store).turns > 0)
+            collectTurn(store, input, paused);
+            if (!paused && (0, refresh_1.pendingStats)(store).turns > 0)
                 (0, refresh_1.spawnBackgroundRefresh)(cwd, entry);
             return;
         }
         case "SessionEnd": {
             // Must return fast; collecting is pure file I/O and the fold is detached.
-            collectTurn(store, input);
-            if ((0, refresh_1.pendingStats)(store).turns > 0)
+            collectTurn(store, input, paused);
+            if (!paused && (0, refresh_1.pendingStats)(store).turns > 0)
                 (0, refresh_1.spawnBackgroundRefresh)(cwd, entry);
             return;
         }

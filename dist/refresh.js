@@ -20,15 +20,30 @@ const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const llm_1 = require("./llm");
 const summarizer_1 = require("./summarizer");
-/** Turns of accumulated material before a fold is worth its cost. */
+/**
+ * Turns of accumulated material before a fold is worth its cost.
+ *
+ * A fold's cost is almost entirely fixed — it re-reads the handoff and rewrites
+ * the whole document — so batching more turns into one call is close to a
+ * straight saving. Measured over ~1500 real turns, a batch of 3 folded far more
+ * often than it needed to; 20 roughly halves the call count. The ceiling is
+ * NEW_EVENTS_CAP_CHARS: past ~29 turns a batch splits into two model calls and
+ * the saving stops.
+ */
 exports.TURN_THRESHOLD = (() => {
     const n = Number.parseInt(process.env.CLAUDE_HANDOFF_THRESHOLD_TURNS ?? "", 10);
-    return Number.isFinite(n) && n > 0 ? n : 3;
+    return Number.isFinite(n) && n > 0 ? n : 20;
 })();
-/** Safety valve for unusually large turns: fold early rather than at turn 3. */
+/**
+ * Safety valve for unusually large turns: fold early rather than at turn 20.
+ *
+ * This is an OR with the turn threshold, so it must scale with it — left at
+ * 8000 it would trip at ~8 average turns and the turn threshold above would
+ * never be reached.
+ */
 exports.CHAR_THRESHOLD = (() => {
     const n = Number.parseInt(process.env.CLAUDE_HANDOFF_THRESHOLD_CHARS ?? "", 10);
-    return Number.isFinite(n) && n > 0 ? n : 8_000;
+    return Number.isFinite(n) && n > 0 ? n : 24_000;
 })();
 exports.REFRESH_TIMEOUT_MS = (() => {
     const n = Number.parseInt(process.env.CLAUDE_HANDOFF_TIMEOUT_MS ?? "", 10);

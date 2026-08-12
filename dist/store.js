@@ -36,6 +36,7 @@ exports.pathSlug = pathSlug;
 exports.branchSlug = branchSlug;
 exports.resolveStoreRoot = resolveStoreRoot;
 exports.migrateProjectKey = migrateProjectKey;
+exports.orphanSubdirStores = orphanSubdirStores;
 exports.projectKey = projectKey;
 exports.listBranchDocs = listBranchDocs;
 const node_crypto_1 = require("node:crypto");
@@ -64,8 +65,21 @@ exports.PROJECT_SECTIONS = [
 /** Shared knowledge is injected on every request, so keep it tighter than a
  * branch handoff. Pins are protected separately and do not count toward it. */
 exports.PROJECT_KNOWLEDGE_CAP_CHARS = 16_000;
-/** Rough char budget (~6000 tokens @ ~4 chars/token). */
-exports.HANDOFF_CAP_CHARS = 24_000;
+/**
+ * Rough char budget (~4000 tokens @ ~4 chars/token).
+ *
+ * This one number sets three costs at once: the fold's OUTPUT (the document is
+ * rewritten whole every time, and output bills several times higher than
+ * input), the fold's input, and the per-session injection. Lowering it is the
+ * only lever that cuts output tokens without changing the model.
+ *
+ * 16k rather than tighter: exceeding the cap triggers a second "compress" model
+ * call in runRefresh(), so a cap set near the size documents actually reach
+ * would COST more, not less. Measured across a live store, the largest handoff
+ * was ~11.4k chars, so this leaves real headroom while cutting the worst case
+ * by a third.
+ */
+exports.HANDOFF_CAP_CHARS = 16_000;
 /** Cap on the serialized new-events payload fed to one refresh call. */
 exports.NEW_EVENTS_CAP_CHARS = 30_000;
 /** Event-log trimming: oldest already-folded-in records are dropped in place. */
@@ -248,6 +262,35 @@ function migrateProjectKey(cwd, projectRoot) {
         return false; // best-effort: nothing moved beats half-moved
     }
 }
+/**
+ * Containers keyed to a SUBDIRECTORY of `projectRoot` — stores minted before
+ * repo-root keying (or while git detection was failing) by launching the agent
+ * from inside the repo. migrateProjectKey can only carry one of them forward,
+ * and never over an existing repo-root container, so the rest sit there holding
+ * real handoffs nobody reads. Reporting them lets the user decide; nothing is
+ * moved or deleted automatically.
+ */
+function orphanSubdirStores(projectRoot) {
+    const root = (0, node_path_1.resolve)(projectRoot);
+    const selfContainer = projectKey(root).container;
+    const out = [];
+    try {
+        for (const ent of (0, node_fs_1.readdirSync)(storeHome(), { withFileTypes: true })) {
+            if (!ent.isDirectory())
+                continue;
+            const container = (0, node_path_1.join)(storeHome(), ent.name);
+            if (container === selfContainer)
+                continue;
+            const owner = readContainerProjectPath(container);
+            if (owner && owner.startsWith(`${root}/`))
+                out.push(owner);
+        }
+    }
+    catch {
+        // no store home yet — the first-run case
+    }
+    return out.sort();
+}
 /** Absolute path + container dir + slug for a working directory. */
 function projectKey(cwd) {
     let abs = (0, node_path_1.resolve)(cwd);
@@ -343,7 +386,6 @@ function defaultMeta() {
         lastRefreshedSeq: 0,
         eventLineCount: 0,
         summarizerUsage: { calls: 0, totalTokens: 0 },
-        enabled: true,
         updatedAt: now,
     };
 }
@@ -371,7 +413,8 @@ function normalizeMeta(value) {
             calls: finiteInt(usage.calls, 0),
             totalTokens: finiteInt(usage.totalTokens, 0),
         },
-        enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+        // `enabled` is intentionally absent: the durable disable flag other
+        // agents once wrote here is ignored, since pausing is session-scoped.
         updatedAt: text(raw.updatedAt, base.updatedAt, 64),
     };
 }

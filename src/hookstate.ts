@@ -8,7 +8,7 @@
  * or skipped transcript read, never a durable event.
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Per-transcript read cursor. `size` guards against a rotated/replaced file. */
@@ -87,4 +87,87 @@ export function updateHookState(storeRoot: string, fn: (state: HookState) => voi
 	fn(state);
 	writeHookState(storeRoot, state);
 	return state;
+}
+
+// ---------------------------------------------------------------------------
+// Pause
+// ---------------------------------------------------------------------------
+
+/**
+ * A user-requested mute of recording.
+ *
+ * pi-handoff and opencode-handoff keep this flag in memory, because their
+ * plugin lives as long as the session does. Here every hook is a fresh
+ * process, so the flag has to be on disk — but it must still expire with the
+ * session, or a forgotten pause would silently mute the project forever.
+ *
+ * Hence `sessionId`: the CLI cannot know it (a slash command is just a shell
+ * invocation), so `pause` writes null and the next hook — which does get a
+ * session id — stamps its own. A hook from any OTHER session then sees a
+ * foreign stamp and clears the record, which is what makes the pause end when
+ * the session does.
+ *
+ * The record lives in the PROJECT directory, one level above the branch store,
+ * so switching branches mid-session does not silently resume recording.
+ */
+export interface PauseRecord {
+	pausedAt: string;
+	sessionId: string | null;
+}
+
+export function pausePath(projectDir: string): string {
+	return join(projectDir, "pause.json");
+}
+
+export function readPause(projectDir: string): PauseRecord | null {
+	try {
+		const raw = JSON.parse(readFileSync(pausePath(projectDir), "utf8")) as Partial<PauseRecord>;
+		return {
+			pausedAt: typeof raw.pausedAt === "string" ? raw.pausedAt : new Date().toISOString(),
+			sessionId: typeof raw.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
+		};
+	} catch {
+		return null; // absent or unreadable — not paused
+	}
+}
+
+export function writePause(projectDir: string, record: PauseRecord): void {
+	try {
+		if (!existsSync(projectDir)) mkdirSync(projectDir, { recursive: true });
+		const path = pausePath(projectDir);
+		const tmp = `${path}.${process.pid}.tmp`;
+		writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
+		renameSync(tmp, path);
+	} catch {
+		// Best-effort: a pause that cannot be written is reported as not paused
+		// by the next read, which fails towards recording rather than silence.
+	}
+}
+
+export function clearPause(projectDir: string): void {
+	try {
+		rmSync(pausePath(projectDir), { force: true });
+	} catch {
+		// already gone
+	}
+}
+
+/**
+ * Is recording muted for THIS session? Adopts an unstamped pause (the CLI just
+ * wrote it), honours our own, and expires one left behind by an earlier
+ * session. Call once per hook invocation, before collecting anything.
+ */
+export function isPausedForSession(projectDir: string, sessionId: string | undefined): boolean {
+	const record = readPause(projectDir);
+	if (!record) return false;
+	if (!record.sessionId) {
+		// Freshly requested via the CLI: claim it for this session so it expires
+		// when the session does. Without a session id we cannot stamp, but the
+		// pause still holds for this invocation.
+		if (sessionId) writePause(projectDir, { ...record, sessionId });
+		return true;
+	}
+	if (record.sessionId === sessionId) return true;
+	clearPause(projectDir); // the pausing session is over — recording resumes
+	return false;
 }

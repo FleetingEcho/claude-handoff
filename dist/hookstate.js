@@ -13,6 +13,11 @@ exports.statePath = statePath;
 exports.readHookState = readHookState;
 exports.writeHookState = writeHookState;
 exports.updateHookState = updateHookState;
+exports.pausePath = pausePath;
+exports.readPause = readPause;
+exports.writePause = writePause;
+exports.clearPause = clearPause;
+exports.isPausedForSession = isPausedForSession;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 /** Bound both maps so a long-lived project store can't grow without limit. */
@@ -75,4 +80,63 @@ function updateHookState(storeRoot, fn) {
     fn(state);
     writeHookState(storeRoot, state);
     return state;
+}
+function pausePath(projectDir) {
+    return (0, node_path_1.join)(projectDir, "pause.json");
+}
+function readPause(projectDir) {
+    try {
+        const raw = JSON.parse((0, node_fs_1.readFileSync)(pausePath(projectDir), "utf8"));
+        return {
+            pausedAt: typeof raw.pausedAt === "string" ? raw.pausedAt : new Date().toISOString(),
+            sessionId: typeof raw.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
+        };
+    }
+    catch {
+        return null; // absent or unreadable — not paused
+    }
+}
+function writePause(projectDir, record) {
+    try {
+        if (!(0, node_fs_1.existsSync)(projectDir))
+            (0, node_fs_1.mkdirSync)(projectDir, { recursive: true });
+        const path = pausePath(projectDir);
+        const tmp = `${path}.${process.pid}.tmp`;
+        (0, node_fs_1.writeFileSync)(tmp, `${JSON.stringify(record, null, 2)}\n`);
+        (0, node_fs_1.renameSync)(tmp, path);
+    }
+    catch {
+        // Best-effort: a pause that cannot be written is reported as not paused
+        // by the next read, which fails towards recording rather than silence.
+    }
+}
+function clearPause(projectDir) {
+    try {
+        (0, node_fs_1.rmSync)(pausePath(projectDir), { force: true });
+    }
+    catch {
+        // already gone
+    }
+}
+/**
+ * Is recording muted for THIS session? Adopts an unstamped pause (the CLI just
+ * wrote it), honours our own, and expires one left behind by an earlier
+ * session. Call once per hook invocation, before collecting anything.
+ */
+function isPausedForSession(projectDir, sessionId) {
+    const record = readPause(projectDir);
+    if (!record)
+        return false;
+    if (!record.sessionId) {
+        // Freshly requested via the CLI: claim it for this session so it expires
+        // when the session does. Without a session id we cannot stamp, but the
+        // pause still holds for this invocation.
+        if (sessionId)
+            writePause(projectDir, { ...record, sessionId });
+        return true;
+    }
+    if (record.sessionId === sessionId)
+        return true;
+    clearPause(projectDir); // the pausing session is over — recording resumes
+    return false;
 }

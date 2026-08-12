@@ -84,6 +84,12 @@ Everything lives outside the repo:
     └── agent-state.json
 ```
 
+`pause.json` appears next to `project.md` while recording is paused.
+
+The project is keyed by its git repository root, so launching from any subdirectory reaches the same store. The root is found by walking up to the nearest `.git` (a directory, or the file used by worktrees and submodules); `git rev-parse` is only a fallback, so detection still works when git is absent or refuses the directory as dubiously owned. Outside a repository the working directory itself is the key.
+
+If older stores keyed to a subdirectory of the current repo are still on disk — from launches predating repo-root keying, or from a period when git detection was failing — `/handoff status` lists them. Nothing is moved or deleted automatically: copy anything worth keeping across with `/handoff project add`, then remove those directories yourself.
+
 ## Everyday use
 
 Normally, just work. Every turn is recorded; a background refresh runs roughly every three turns, sooner when a large amount of material accumulates, and again before context compaction. Buffered events are durable on disk, so quitting never has to wait for a model call.
@@ -97,6 +103,8 @@ On the next session, start with "keep going" or "what's left?" — the previous 
 /handoff show                       print the handoff, project knowledge, and pins
 /handoff flush                      fold pending events into handoff.md now
 /handoff clear                      start a fresh handoff for a new task
+/handoff pause                      stop recording this session; the gap is never written
+/handoff resume                     start recording again
 /handoff pin <rule>                 add a hard rule summaries may never rewrite
 /handoff unpin <text>               remove a pinned rule
 /handoff project                    review pending project-knowledge suggestions
@@ -109,6 +117,14 @@ On the next session, start with "keep going" or "what's left?" — the previous 
 ```
 
 The same surface is available outside Claude Code as `node dist/main.js <command>`.
+
+### Pausing
+
+`/handoff pause` stops the plugin from recording the conversation: no turns are collected and no refresh runs, so the paused stretch leaves nothing behind — there is no gap content to filter out afterwards. Work buffered *before* the pause is kept and folds into `handoff.md` after `/handoff resume`.
+
+Injection keeps working while paused, so the agent still reads the existing `handoff.md` and `project.md`. Pins, `project add`, and an explicit `/handoff flush` also still work — pausing suppresses automatic recording, not deliberate commands.
+
+The pause is scoped to the current session. Because every hook runs as its own process, the flag lives in `pause.json` in the project store rather than in memory: the first hook that sees it stamps its session id, and a hook from any other session clears it. Starting a new session therefore always resumes recording, so a pause can never silently mute a project forever.
 
 ## Shared project knowledge
 
@@ -134,8 +150,8 @@ All optional, read from the environment of the Claude Code process:
 | `AGENT_HANDOFF_DIR` | `~/.agent/agent-handoff` | Store root, shared with the other handoff ports |
 | `CLAUDE_HANDOFF_MODEL` | the CLI's default | Model used for background summaries, e.g. `haiku` |
 | `CLAUDE_HANDOFF_CLI` | `claude` | Absolute path to the CLI, when it is not on the hooks' `PATH` |
-| `CLAUDE_HANDOFF_THRESHOLD_TURNS` | `3` | Turns of material before an automatic refresh |
-| `CLAUDE_HANDOFF_THRESHOLD_CHARS` | `8000` | Character safety valve for unusually large turns |
+| `CLAUDE_HANDOFF_THRESHOLD_TURNS` | `20` | Turns of material before an automatic refresh |
+| `CLAUDE_HANDOFF_THRESHOLD_CHARS` | `24000` | Character safety valve for unusually large turns |
 | `CLAUDE_HANDOFF_TIMEOUT_MS` | `180000` | Timeout for one summarization call |
 | `CLAUDE_HANDOFF_DEBUG` | unset | Log hook and refresh activity to stderr |
 
@@ -163,7 +179,7 @@ Carried over from pi-handoff unchanged:
 - The refresh cursor advances only over events actually handed to the model.
 - Corrupt JSON is recovered where possible; a corrupt transcript line is skipped, not fatal.
 - Secrets are filtered on write, before every model call, and again on the model's output.
-- Every persisted file is capped and trimmed: `events.jsonl` at 1,000 lines or 4 MB, the handoff at 24,000 characters (compressed section by section, so "Next Steps" is never the part that gets cut).
+- Every persisted file is capped and trimmed: `events.jsonl` at 1,000 lines or 4 MB, the handoff at 16,000 characters (compressed section by section, so "Next Steps" is never the part that gets cut).
 
 Hooks are best-effort by construction: any failure is swallowed and the process exits 0. This plugin will never be the reason a session breaks.
 

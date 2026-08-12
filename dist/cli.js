@@ -11,7 +11,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runCli = runCli;
 const node_crypto_1 = require("node:crypto");
+const node_path_1 = require("node:path");
 const git_1 = require("./git");
+const hookstate_1 = require("./hookstate");
 const llm_1 = require("./llm");
 const refresh_1 = require("./refresh");
 const store_1 = require("./store");
@@ -37,17 +39,55 @@ function cmdStatus(cwd) {
     const stats = (0, refresh_1.pendingStats)(store);
     const pending = store.readProjectCandidates().filter((c) => c.status === "suggested");
     const handoff = store.readHandoff();
+    const pause = (0, hookstate_1.readPause)((0, node_path_1.dirname)(store.root));
+    // Stores keyed to a subdirectory of this repo, left by launches from inside
+    // it before repo-root keying. Named here rather than from a hook: a hook
+    // would spend context on it every session, and nothing is ever moved.
+    const orphans = (0, store_1.orphanSubdirStores)(projectRoot);
     out([
         `project:   ${projectRoot}`,
         `branch:    ${branch}`,
         `store:     ${store.root}`,
+        `recording: ${pause ? `PAUSED since ${pause.pausedAt} — run \`handoff resume\` to record again` : "yes"}`,
         `handoff:   ${store_1.HandoffStore.hasRealContent(handoff) ? `${handoff.length} chars` : "empty"}`,
         `pending:   ${stats.turns} turn(s), ~${stats.chars} chars awaiting refresh`,
         `project:   ${store.readProjectKnowledge().split("\n").filter((l) => l.startsWith("- ")).length} known fact(s), ${store.pinnedNotes().length} pinned rule(s)`,
         `review:    ${pending.length} suggestion(s) awaiting review`,
         // Token counts stay 0: a headless CLI call reports no usage back to us.
         `summaries: ${store.meta.summarizerUsage.calls} refresh call(s) so far`,
+        ...(orphans.length
+            ? [
+                `orphaned:  ${orphans.length} older store(s) keyed to a subdirectory of this repo are not being read:`,
+                ...orphans.map((path) => `             ${path}`),
+                `           import anything worth keeping with \`handoff project add\`, then delete those directories under ${(0, store_1.storeHome)()}`,
+            ]
+            : []),
     ].join("\n"));
+}
+/**
+ * Mute recording until this session ends.
+ *
+ * The pause is claimed by the first hook that sees it (the CLI has no session
+ * id of its own), and expires as soon as a hook from a different session runs —
+ * so it cannot outlive the conversation it was meant for. Nothing is collected
+ * while it holds, so the paused stretch leaves no trace to filter out later;
+ * events buffered BEFORE the pause stay durable and fold in after resume.
+ */
+function cmdPause(cwd) {
+    const { store } = openStore(cwd);
+    const projectDir = (0, node_path_1.dirname)(store.root);
+    if ((0, hookstate_1.readPause)(projectDir))
+        return out("handoff: already paused — run `handoff resume` to record again");
+    (0, hookstate_1.writePause)(projectDir, { pausedAt: new Date().toISOString(), sessionId: null });
+    out("handoff: paused — this conversation is not being recorded until you run `handoff resume`. The existing handoff and project knowledge are still injected, and work buffered before now is kept. The pause ends by itself when this session does.");
+}
+function cmdResume(cwd) {
+    const { store } = openStore(cwd);
+    const projectDir = (0, node_path_1.dirname)(store.root);
+    if (!(0, hookstate_1.readPause)(projectDir))
+        return out("handoff: already recording");
+    (0, hookstate_1.clearPause)(projectDir);
+    out("handoff: recording again — nothing from the paused stretch was written.");
 }
 function cmdShow(cwd) {
     const { store } = openStore(cwd);
@@ -255,6 +295,8 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   show                       print the current handoff, project knowledge, and pins
   flush                      fold pending events into handoff.md now
   clear                      start a fresh handoff for a new task
+  pause                      stop recording this session; the gap is never written
+  resume                     start recording again
   pin <rule>                 add a hard rule the summarizer may never rewrite
   unpin <text>               remove a pinned rule
   project                    review pending project-knowledge suggestions
@@ -283,6 +325,12 @@ async function runCli(argv, cwd) {
             return 0;
         case "clear":
             cmdClear(cwd);
+            return 0;
+        case "pause":
+            cmdPause(cwd);
+            return 0;
+        case "resume":
+            cmdResume(cwd);
             return 0;
         case "pin":
             cmdPin(cwd, rest.join(" "));

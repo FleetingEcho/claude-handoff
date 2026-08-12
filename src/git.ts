@@ -6,6 +6,29 @@
  */
 
 import { execSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+/**
+ * Nearest ancestor of `cwd` (inclusive) containing a `.git` entry, or null.
+ *
+ * `.git` may be a directory (ordinary clone) or a FILE holding `gitdir: …`
+ * (linked worktree, submodule); either way the directory holding it is that
+ * checkout's top level, which is what we key the store on. Pure filesystem —
+ * no subprocess, and unaffected by git's safe.directory refusal or a missing
+ * git binary, both of which silently downgrade `git rev-parse` to a per-
+ * subdirectory store.
+ */
+function findGitRoot(cwd: string): string | null {
+	let dir = resolve(cwd);
+	// Stop at the filesystem root: dirname("/") === "/" (and "C:\\" on Windows).
+	for (;;) {
+		if (existsSync(join(dir, ".git"))) return dir;
+		const parent = dirname(dir);
+		if (parent === dir) return null;
+		dir = parent;
+	}
+}
 
 /** cwd -> project root cache: repo membership of a directory doesn't change mid-process. */
 const projectRootCache = new Map<string, string>();
@@ -15,21 +38,29 @@ const projectRootCache = new Map<string, string>();
  * is inside one, else `cwd` itself. Opening the agent from a SUBDIRECTORY of
  * the repo must not mint a second project with its own handoffs and pins —
  * the repo is the project, wherever inside it you stood when you launched.
+ *
+ * The `.git` walk decides it whenever one is found; `git rev-parse` is only a
+ * fallback for the exotic cases the walk can't see (GIT_DIR / GIT_WORK_TREE
+ * pointing elsewhere). Doing it in that order also spares the common case a
+ * subprocess.
  */
 export function resolveProjectRoot(cwd: string): string {
 	const hit = projectRootCache.get(cwd);
 	if (hit) return hit;
-	let root = cwd;
-	try {
-		const top = execSync("git rev-parse --show-toplevel", {
-			cwd,
-			stdio: ["ignore", "pipe", "ignore"],
-			encoding: "utf8",
-			timeout: 2000,
-		}).trim();
-		if (top) root = top;
-	} catch {
-		// not a repo — the working directory itself is the project
+	const gitRoot = findGitRoot(cwd);
+	let root = gitRoot ?? cwd;
+	if (!gitRoot) {
+		try {
+			const top = execSync("git rev-parse --show-toplevel", {
+				cwd,
+				stdio: ["ignore", "pipe", "ignore"],
+				encoding: "utf8",
+				timeout: 2000,
+			}).trim();
+			if (top) root = top;
+		} catch {
+			// not a repo — the working directory itself is the project
+		}
 	}
 	projectRootCache.set(cwd, root);
 	return root;
