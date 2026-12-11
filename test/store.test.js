@@ -48,3 +48,32 @@ test("doctor reports a broken claude CLI and exits non-zero", () => {
 	assert.strictEqual(r.status, 1);
 	assert.match(r.stdout, /✗ claude cli/);
 });
+
+test("lineDiff shows only changed lines with context", () => {
+	const { lineDiff } = require("../dist/history.js");
+	const d = lineDiff("a\nb\nc\nd\ne\nf", "a\nb\nX\nd\ne\nf", 1);
+	assert.strictEqual(d, "  b\n- c\n+ X\n  d");
+});
+
+test("history lists snapshots, diff compares, restore is undoable", () => {
+	const { HandoffStore } = require("../dist/store.js");
+	const { describeHistory, describeDiff, restoreVersion } = require("../dist/history.js");
+	const dir = mkdtempSync(join(tmpdir(), "handoff-hist-"));
+	const prev = process.env.CLAUDE_HANDOFF_DIR;
+	process.env.CLAUDE_HANDOFF_DIR = dir;
+	try {
+		const store = HandoffStore.forCwdAndBranch(dir, "main");
+		store.initSync();
+		assert.match(describeHistory(store), /no earlier versions/);
+		store.writeHandoff("# Current Goal\n- first version of the plan", { snapshot: true });
+		store.writeHandoff("# Current Goal\n- second version of the plan", { snapshot: true });
+		assert.match(describeHistory(store), /1 earlier version/);
+		assert.match(describeDiff(store, "1"), /- - first version of the plan\n\+ - second version of the plan/);
+		restoreVersion(store, "1");
+		assert.match(store.readHandoff(), /first/);
+		assert.match(describeDiff(store, "1"), /- - second version of the plan\n\+ - first version of the plan/);
+		assert.match(describeDiff(store, "9"), /no version/);
+	} finally {
+		prev === undefined ? delete process.env.CLAUDE_HANDOFF_DIR : (process.env.CLAUDE_HANDOFF_DIR = prev);
+	}
+});

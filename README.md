@@ -165,6 +165,8 @@ Claude Code hooks are separate short-lived processes, so this port differs from 
 
 **Scheduling.** pi serialized refreshes in an in-process queue; here the queue is a lock file in the branch store with PID and age-based staleness detection. Refreshes run in a detached background process, so no hook ever blocks a turn, compaction, or quit. Events stay durable in `events.jsonl` regardless, so a skipped or failed refresh only delays a fold — it never loses material.
 
+**History.** Every rewrite keeps the previous handoff. `/handoff history` lists up to 10 earlier versions, `/handoff diff [n]` shows what changed since version n, and `/handoff restore <n>` brings one back (the version it replaces is kept, so a restore can be undone). `/handoff status` also shows roughly how many tokens the next session start will inject.
+
 **Health.** `/handoff doctor` checks the store, the `claude` binary, the hook declarations and a real hook run, and the last background refresh (`--live` also makes one real model call). A refresh that fails is recorded and shown in `/handoff status`; after two in a row a warning appears at session start.
 
 **Store location.** If `~/.agent/agent-handoff` (or `CLAUDE_HANDOFF_DIR`) cannot be written, the plugin falls back to a private temp directory and warns at session start and in `handoff status`, instead of silently doing nothing.

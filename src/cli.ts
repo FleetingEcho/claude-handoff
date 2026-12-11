@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { activeGitBranches, detectBranch, resolveProjectRoot } from "./git";
 import { clearPause, readPause, writePause } from "./hookstate";
+import { buildInjection } from "./context";
 import { runDoctor } from "./doctor";
+import { describeDiff, describeHistory, restoreVersion } from "./history";
 import { callLlm } from "./llm";
 import { describeRefresh, readRefreshStatus } from "./refreshstatus";
 import { acquireRefreshLock, pendingStats, refreshNow, REFRESH_TIMEOUT_MS } from "./refresh";
@@ -49,6 +51,12 @@ function openStore(cwd: string): { store: HandoffStore; projectRoot: string; bra
 // Branch handoff
 // ---------------------------------------------------------------------------
 
+/** Rough size of what the next session start will append to the context. */
+function injectionTokens(store: HandoffStore): string {
+	const injection = buildInjection(store);
+	return injection ? `~${Math.round(injection.text.length / 4)} tokens added at each session start` : "nothing (no content yet)";
+}
+
 function cmdStatus(cwd: string): void {
 	const { store, projectRoot, branch } = openStore(cwd);
 	const stats = pendingStats(store);
@@ -69,6 +77,7 @@ function cmdStatus(cwd: string): void {
 				: []),
 			`recording: ${pause ? `PAUSED since ${pause.pausedAt} — run \`handoff resume\` to record again` : "yes"}`,
 			`handoff:   ${HandoffStore.hasRealContent(handoff) ? `${handoff.length} chars` : "empty"}`,
+			`inject:    ${injectionTokens(store)}`,
 			`pending:   ${stats.turns} turn(s), ~${stats.chars} chars awaiting refresh`,
 			`project:   ${store.readProjectKnowledge().split("\n").filter((l) => l.startsWith("- ")).length} known fact(s), ${store.pinnedNotes().length} pinned rule(s)`,
 			`review:    ${pending.length} suggestion(s) awaiting review`,
@@ -331,6 +340,9 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   resume                     start recording again
   pin <rule>                 add a hard rule the summarizer may never rewrite
   unpin <text>               remove a pinned rule
+  history                    list earlier versions of this branch handoff
+  diff [n]                   what changed since version n (default 1)
+  restore <n>                bring back version n (the replaced one is kept)
   doctor [--live]            self-check: store, claude CLI, hooks, last refresh
   project                    review pending project-knowledge suggestions
   project refresh [--all]    mine changed branch handoffs for suggestions
@@ -356,6 +368,15 @@ export async function runCli(argv: string[], cwd: string): Promise<number> {
 			out(text);
 			return failed ? 1 : 0;
 		}
+		case "history":
+			out(describeHistory(openStore(cwd).store));
+			return 0;
+		case "diff":
+			out(describeDiff(openStore(cwd).store, rest[0] ?? ""));
+			return 0;
+		case "restore":
+			out(restoreVersion(openStore(cwd).store, rest[0] ?? ""));
+			return 0;
 		case "show":
 			cmdShow(cwd);
 			return 0;

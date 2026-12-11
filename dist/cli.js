@@ -14,7 +14,9 @@ const node_crypto_1 = require("node:crypto");
 const node_path_1 = require("node:path");
 const git_1 = require("./git");
 const hookstate_1 = require("./hookstate");
+const context_1 = require("./context");
 const doctor_1 = require("./doctor");
+const history_1 = require("./history");
 const llm_1 = require("./llm");
 const refreshstatus_1 = require("./refreshstatus");
 const refresh_1 = require("./refresh");
@@ -36,6 +38,11 @@ function openStore(cwd) {
 // ---------------------------------------------------------------------------
 // Branch handoff
 // ---------------------------------------------------------------------------
+/** Rough size of what the next session start will append to the context. */
+function injectionTokens(store) {
+    const injection = (0, context_1.buildInjection)(store);
+    return injection ? `~${Math.round(injection.text.length / 4)} tokens added at each session start` : "nothing (no content yet)";
+}
 function cmdStatus(cwd) {
     const { store, projectRoot, branch } = openStore(cwd);
     const stats = (0, refresh_1.pendingStats)(store);
@@ -55,6 +62,7 @@ function cmdStatus(cwd) {
             : []),
         `recording: ${pause ? `PAUSED since ${pause.pausedAt} — run \`handoff resume\` to record again` : "yes"}`,
         `handoff:   ${store_1.HandoffStore.hasRealContent(handoff) ? `${handoff.length} chars` : "empty"}`,
+        `inject:    ${injectionTokens(store)}`,
         `pending:   ${stats.turns} turn(s), ~${stats.chars} chars awaiting refresh`,
         `project:   ${store.readProjectKnowledge().split("\n").filter((l) => l.startsWith("- ")).length} known fact(s), ${store.pinnedNotes().length} pinned rule(s)`,
         `review:    ${pending.length} suggestion(s) awaiting review`,
@@ -305,6 +313,9 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   resume                     start recording again
   pin <rule>                 add a hard rule the summarizer may never rewrite
   unpin <text>               remove a pinned rule
+  history                    list earlier versions of this branch handoff
+  diff [n]                   what changed since version n (default 1)
+  restore <n>                bring back version n (the replaced one is kept)
   doctor [--live]            self-check: store, claude CLI, hooks, last refresh
   project                    review pending project-knowledge suggestions
   project refresh [--all]    mine changed branch handoffs for suggestions
@@ -329,6 +340,15 @@ async function runCli(argv, cwd) {
             out(text);
             return failed ? 1 : 0;
         }
+        case "history":
+            out((0, history_1.describeHistory)(openStore(cwd).store));
+            return 0;
+        case "diff":
+            out((0, history_1.describeDiff)(openStore(cwd).store, rest[0] ?? ""));
+            return 0;
+        case "restore":
+            out((0, history_1.restoreVersion)(openStore(cwd).store, rest[0] ?? ""));
+            return 0;
         case "show":
             cmdShow(cwd);
             return 0;
