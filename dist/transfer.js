@@ -12,7 +12,9 @@ const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const redact_1 = require("./redact");
 const store_1 = require("./store");
-const FORMAT = "claude-handoff-bundle";
+const FORMAT = "agent-handoff-bundle";
+/** Bundles are host-neutral: accept the names earlier versions wrote. */
+const ACCEPTED_FORMATS = new Set([FORMAT, "claude-handoff-bundle", "codex-handoff-bundle"]);
 const MAX_BUNDLE_BYTES = 1024 * 1024;
 function parseKnowledge(markdown) {
     const out = [];
@@ -67,8 +69,8 @@ function parseBundle(path) {
     catch {
         return `handoff: ${path} is not valid JSON`;
     }
-    if (raw?.format !== FORMAT || raw?.version !== 1 || typeof raw.handoff !== "string")
-        return `handoff: ${path} is not a ${FORMAT} (version 1)`;
+    if (!ACCEPTED_FORMATS.has(raw?.format) || raw?.version !== 1 || typeof raw.handoff !== "string")
+        return `handoff: ${path} is not an agent-handoff bundle (version 1)`;
     const knowledge = (Array.isArray(raw.knowledge) ? raw.knowledge : []).filter((k) => k && store_1.PROJECT_SECTIONS.includes(k.section) && typeof k.statement === "string" && k.statement.trim());
     const pins = (Array.isArray(raw.pins) ? raw.pins : []).filter((p) => typeof p === "string" && p.trim().length > 0);
     return {

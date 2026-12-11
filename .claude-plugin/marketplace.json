@@ -11,7 +11,7 @@
 			"name": "claude-handoff",
 			"source": "./",
 			"description": "Automatic per-branch handoffs and reviewed project-wide knowledge, stored outside the repository and shared with pi-handoff.",
-			"version": "1.5.0",
+			"version": "1.5.1",
 			"license": "MIT",
 			"category": "workflow",
 			"keywords": [

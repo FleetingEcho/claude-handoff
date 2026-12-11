@@ -9,7 +9,9 @@ import { basename, resolve } from "node:path";
 import { redact } from "./redact";
 import { HandoffStore, PROJECT_SECTIONS, type ProjectSection } from "./store";
 
-const FORMAT = "claude-handoff-bundle";
+const FORMAT = "agent-handoff-bundle";
+/** Bundles are host-neutral: accept the names earlier versions wrote. */
+const ACCEPTED_FORMATS = new Set([FORMAT, "claude-handoff-bundle", "codex-handoff-bundle"]);
 const MAX_BUNDLE_BYTES = 1024 * 1024;
 
 export interface Bundle {
@@ -72,7 +74,7 @@ function parseBundle(path: string): Bundle | string {
 	} catch {
 		return `handoff: ${path} is not valid JSON`;
 	}
-	if (raw?.format !== FORMAT || raw?.version !== 1 || typeof raw.handoff !== "string") return `handoff: ${path} is not a ${FORMAT} (version 1)`;
+	if (!ACCEPTED_FORMATS.has(raw?.format) || raw?.version !== 1 || typeof raw.handoff !== "string") return `handoff: ${path} is not an agent-handoff bundle (version 1)`;
 	const knowledge = (Array.isArray(raw.knowledge) ? raw.knowledge : []).filter(
 		(k: any) => k && (PROJECT_SECTIONS as readonly string[]).includes(k.section) && typeof k.statement === "string" && k.statement.trim(),
 	);

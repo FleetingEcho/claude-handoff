@@ -108,7 +108,7 @@ test("export then import moves handoff, knowledge and pins; bad bundles are reje
 
 		const bad = join(b.dir, "bad.json");
 		fs.writeFileSync(bad, '{"format":"nope"}');
-		assert.match(importBundle(b.store, "main", [bad]), /not a claude-handoff-bundle/);
+		assert.match(importBundle(b.store, "main", [bad]), /not an agent-handoff bundle/);
 		assert.match(importBundle(b.store, "main", [join(b.dir, "missing.json")]), /not found/);
 	} finally {
 		prev === undefined ? delete process.env.CLAUDE_HANDOFF_DIR : (process.env.CLAUDE_HANDOFF_DIR = prev);
