@@ -1,6 +1,6 @@
 {
 	"name": "@fleetingecho/claude-handoff",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "Automatic per-branch handoffs and reviewed project-wide knowledge for Claude Code, stored outside the repository and shared with pi-handoff.",
 	"license": "MIT",
 	"repository": {

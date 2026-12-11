@@ -38,7 +38,7 @@ export function isChildProcess(): boolean {
  */
 export const callLlm: LlmCaller = (systemPrompt, userText, timeoutMs, abortSignal) =>
 	new Promise<LlmResult>((resolve, reject) => {
-		const args = ["-p", "--output-format", "text", "--max-turns", "1", "--append-system-prompt", systemPrompt];
+		const args = ["-p", "--output-format", "text", "--max-turns", "1", "--no-session-persistence", "--tools", "", "--append-system-prompt", systemPrompt];
 		if (CONFIGURED_MODEL) args.push("--model", CONFIGURED_MODEL);
 
 		const child = spawn(CLI, args, {
