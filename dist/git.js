@@ -116,7 +116,7 @@ function detectBranch(cwd, fallback = "default") {
  */
 function activeGitBranches(cwd) {
     try {
-        const refs = (0, node_child_process_1.execSync)("git for-each-ref --format=%(refname) refs/heads refs/remotes", {
+        const refs = (0, node_child_process_1.execSync)("git for-each-ref --format='%(refname)' refs/heads refs/remotes", {
             cwd,
             stdio: ["ignore", "pipe", "ignore"],
             encoding: "utf8",

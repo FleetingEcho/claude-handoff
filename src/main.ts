@@ -5,7 +5,8 @@
  * surfaces resolve the same store for the same directory.
  */
 
-import { runCli } from "./cli";
+import { cmdProjectRefresh, runCli } from "./cli";
+import { archiveStores, autoMaintenanceDue, DEFAULT_STALE_DAYS, findStaleStores, markMaintenanceRun, mergedBranches } from "./maintenance";
 import { readStdin, runHook, type HookInput } from "./hook";
 import { detectBranch, resolveProjectRoot } from "./git";
 import { isChildProcess } from "./llm";
@@ -25,6 +26,20 @@ async function internalRefresh(argv: string[]): Promise<number> {
 	migrateProjectKey(cwd, projectRoot);
 	const store = HandoffStore.forCwdAndBranch(projectRoot, detectBranch(projectRoot));
 	store.initSync();
+
+	// Daily housekeeping, before the refresh lock so a slow model call below
+	// cannot starve it. Every step is best-effort and reversible.
+	if (autoMaintenanceDue(projectRoot)) {
+		markMaintenanceRun(projectRoot);
+		try {
+			const merged = mergedBranches(projectRoot);
+			if (merged && merged.size > 0) await cmdProjectRefresh(cwd, false, merged);
+			const stale = findStaleStores(projectRoot, store.branch, DEFAULT_STALE_DAYS);
+			if (stale && stale.length > 0) archiveStores(projectRoot, stale);
+		} catch (err) {
+			if (process.env.CLAUDE_HANDOFF_DEBUG) process.stderr.write(`[claude-handoff] maintenance failed: ${(err as Error).message}\n`);
+		}
+	}
 
 	const release = acquireRefreshLock(store);
 	if (!release) return 0; // another refresh is already folding these events

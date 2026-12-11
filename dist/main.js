@@ -8,6 +8,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 const cli_1 = require("./cli");
+const maintenance_1 = require("./maintenance");
 const hook_1 = require("./hook");
 const git_1 = require("./git");
 const llm_1 = require("./llm");
@@ -26,6 +27,23 @@ async function internalRefresh(argv) {
     (0, store_1.migrateProjectKey)(cwd, projectRoot);
     const store = store_1.HandoffStore.forCwdAndBranch(projectRoot, (0, git_1.detectBranch)(projectRoot));
     store.initSync();
+    // Daily housekeeping, before the refresh lock so a slow model call below
+    // cannot starve it. Every step is best-effort and reversible.
+    if ((0, maintenance_1.autoMaintenanceDue)(projectRoot)) {
+        (0, maintenance_1.markMaintenanceRun)(projectRoot);
+        try {
+            const merged = (0, maintenance_1.mergedBranches)(projectRoot);
+            if (merged && merged.size > 0)
+                await (0, cli_1.cmdProjectRefresh)(cwd, false, merged);
+            const stale = (0, maintenance_1.findStaleStores)(projectRoot, store.branch, maintenance_1.DEFAULT_STALE_DAYS);
+            if (stale && stale.length > 0)
+                (0, maintenance_1.archiveStores)(projectRoot, stale);
+        }
+        catch (err) {
+            if (process.env.CLAUDE_HANDOFF_DEBUG)
+                process.stderr.write(`[claude-handoff] maintenance failed: ${err.message}\n`);
+        }
+    }
     const release = (0, refresh_1.acquireRefreshLock)(store);
     if (!release)
         return 0; // another refresh is already folding these events

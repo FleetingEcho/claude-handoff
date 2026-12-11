@@ -13,6 +13,7 @@ import { buildInjection } from "./context";
 import { isPausedForSession, readHookState, updateHookState } from "./hookstate";
 import { isChildProcess } from "./llm";
 import { pendingStats, shouldAutoRefresh, spawnBackgroundRefresh } from "./refresh";
+import { suggestionNotice } from "./maintenance";
 import { readRefreshStatus } from "./refreshstatus";
 import { HandoffStore, migrateProjectKey, storeHomeFallback } from "./store";
 import { collectSince } from "./transcript";
@@ -51,7 +52,11 @@ function emitContext(event: string, text: string, systemMessage?: string): void 
 }
 
 /** One-line user-facing warning when the store root had to fall back. */
-function fallbackWarning(store: HandoffStore): string | undefined {
+function fallbackWarning(store: HandoffStore, projectRoot: string): string | undefined {
+	return [startupWarning(store), suggestionNotice(store, projectRoot)].filter(Boolean).join(" ") || undefined;
+}
+
+function startupWarning(store: HandoffStore): string | undefined {
 	const last = readRefreshStatus(store.root);
 	const refresh =
 		last && !last.ok && last.failures >= 2
@@ -104,7 +109,7 @@ export async function runHook(input: HookInput, entry: string): Promise<void> {
 
 	const event = input.hook_event_name ?? "";
 	const cwd = input.cwd || process.cwd();
-	const { store } = openStore(cwd);
+	const { store, projectRoot } = openStore(cwd);
 	// A user-requested pause mutes RECORDING only. Injection still runs below,
 	// so the agent keeps reading the documents it must not currently write.
 	const paused = isPausedForSession(dirname(store.root), input.session_id);
@@ -118,7 +123,7 @@ export async function runHook(input: HookInput, entry: string): Promise<void> {
 			// transcript; appending them again is pure duplicate context.
 			const prior = readHookState(store.root).injected[input.session_id ?? "unknown"];
 			if (input.source === "resume" && injection && prior === injection.hash) return;
-			const warning = fallbackWarning(store);
+			const warning = fallbackWarning(store, projectRoot);
 			if (!injection) {
 				// Nothing to inject, but a degraded store must still be visible.
 				if (warning) process.stdout.write(`${JSON.stringify({ systemMessage: warning })}\n`);

@@ -16,6 +16,7 @@ const context_1 = require("./context");
 const hookstate_1 = require("./hookstate");
 const llm_1 = require("./llm");
 const refresh_1 = require("./refresh");
+const maintenance_1 = require("./maintenance");
 const refreshstatus_1 = require("./refreshstatus");
 const store_1 = require("./store");
 const transcript_1 = require("./transcript");
@@ -37,7 +38,10 @@ function emitContext(event, text, systemMessage) {
     process.stdout.write(`${JSON.stringify({ ...(systemMessage ? { systemMessage } : {}), hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`);
 }
 /** One-line user-facing warning when the store root had to fall back. */
-function fallbackWarning(store) {
+function fallbackWarning(store, projectRoot) {
+    return [startupWarning(store), (0, maintenance_1.suggestionNotice)(store, projectRoot)].filter(Boolean).join(" ") || undefined;
+}
+function startupWarning(store) {
     const last = (0, refreshstatus_1.readRefreshStatus)(store.root);
     const refresh = last && !last.ok && last.failures >= 2
         ? `claude-handoff: the last ${last.failures} background refreshes failed (${last.error}). Run \`/handoff doctor\`.`
@@ -89,7 +93,7 @@ async function runHook(input, entry) {
         return;
     const event = input.hook_event_name ?? "";
     const cwd = input.cwd || process.cwd();
-    const { store } = openStore(cwd);
+    const { store, projectRoot } = openStore(cwd);
     // A user-requested pause mutes RECORDING only. Injection still runs below,
     // so the agent keeps reading the documents it must not currently write.
     const paused = (0, hookstate_1.isPausedForSession)((0, node_path_1.dirname)(store.root), input.session_id);
@@ -103,7 +107,7 @@ async function runHook(input, entry) {
             const prior = (0, hookstate_1.readHookState)(store.root).injected[input.session_id ?? "unknown"];
             if (input.source === "resume" && injection && prior === injection.hash)
                 return;
-            const warning = fallbackWarning(store);
+            const warning = fallbackWarning(store, projectRoot);
             if (!injection) {
                 // Nothing to inject, but a degraded store must still be visible.
                 if (warning)

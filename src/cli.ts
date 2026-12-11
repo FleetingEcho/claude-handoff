@@ -14,6 +14,8 @@ import { activeGitBranches, detectBranch, resolveProjectRoot } from "./git";
 import { clearPause, readPause, writePause } from "./hookstate";
 import { buildInjection } from "./context";
 import { runDoctor } from "./doctor";
+import { archiveStores, DEFAULT_STALE_DAYS, findStaleStores } from "./maintenance";
+import { exportBundle, importBundle } from "./transfer";
 import { describeDiff, describeHistory, restoreVersion } from "./history";
 import { callLlm } from "./llm";
 import { describeRefresh, readRefreshStatus } from "./refreshstatus";
@@ -156,6 +158,21 @@ function cmdClear(cwd: string): void {
 	out(`handoff: started a fresh handoff for branch ${branch}. Pinned rules and project knowledge are unaffected; the previous document is recoverable from events.jsonl.`);
 }
 
+function cmdPrune(cwd: string, args: string[]): void {
+	const { projectRoot, branch } = openStore(cwd);
+	const daysArg = args.find((a) => a.startsWith("--days="));
+	const days = daysArg ? Number.parseInt(daysArg.slice(7), 10) : DEFAULT_STALE_DAYS;
+	if (!Number.isInteger(days) || days < 0) return out("handoff: --days=<n> must be a non-negative whole number");
+	const stale = findStaleStores(projectRoot, branch, days);
+	if (stale === null) return out("handoff: cannot read git branches here, so nothing was touched");
+	if (stale.length === 0) return out(`handoff: no stale branch stores (branch gone from git and idle >= ${days} days)`);
+	const list = stale.map((s) => `  ${s.branch}  (idle ${s.idleDays} days)`).join("\n");
+	if (!args.includes("--apply"))
+		return out(`handoff: ${stale.length} stale branch store(s) would be archived:\n${list}\n\nRun \`handoff prune --apply\` to move them to ${"_archive/"} (nothing is deleted).`);
+	const moved = archiveStores(projectRoot, stale);
+	out(`handoff: archived ${moved.length}/${stale.length} branch store(s) into the project's _archive/ folder:\n${list}`);
+}
+
 function cmdPin(cwd: string, note: string): void {
 	const { store } = openStore(cwd);
 	if (!note.trim()) return out("handoff: pin needs the rule text, e.g. `pin never edit generated files`");
@@ -180,7 +197,7 @@ function cmdUnpin(cwd: string, match: string): void {
  * each batch is checkpointed on success, so an interrupted scan resumes instead
  * of re-paying for work already done.
  */
-async function cmdProjectRefresh(cwd: string, includeArchived: boolean): Promise<void> {
+export async function cmdProjectRefresh(cwd: string, includeArchived: boolean, only?: Set<string>): Promise<void> {
 	const { store, projectRoot, branch } = openStore(cwd);
 	const storedDocs = listBranchDocs(projectRoot);
 	const active = includeArchived ? null : activeGitBranches(projectRoot);
@@ -191,7 +208,7 @@ async function cmdProjectRefresh(cwd: string, includeArchived: boolean): Promise
 	const oldHashes = store.projectScanHashes();
 	const nextHashes = { ...oldHashes };
 	const hashOf = (doc: string) => createHash("sha256").update(doc).digest("hex");
-	const changed = allDocs.filter((doc) => oldHashes[doc.branch] !== hashOf(doc.doc));
+	const changed = allDocs.filter((doc) => (!only || only.has(doc.branch)) && oldHashes[doc.branch] !== hashOf(doc.doc));
 	if (changed.length === 0) return out("handoff project: all branch handoffs already scanned");
 
 	let candidates = store.readProjectCandidates();
@@ -343,6 +360,9 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   history                    list earlier versions of this branch handoff
   diff [n]                   what changed since version n (default 1)
   restore <n>                bring back version n (the replaced one is kept)
+  export [file] [--branch-only] [--force]   write this branch handoff (+ knowledge, pins) as JSON; stdout if no file
+  import <file> [--dry-run] [--branch-only] load a bundle into this branch (old handoff is kept in history)
+  prune [--days=30] [--apply]  archive stores of deleted branches (preview unless --apply; nothing is deleted)
   doctor [--live]            self-check: store, claude CLI, hooks, last refresh
   project                    review pending project-knowledge suggestions
   project refresh [--all]    mine changed branch handoffs for suggestions
@@ -368,6 +388,20 @@ export async function runCli(argv: string[], cwd: string): Promise<number> {
 			out(text);
 			return failed ? 1 : 0;
 		}
+		case "export": {
+			const { store, projectRoot, branch } = openStore(cwd);
+			out(exportBundle(store, projectRoot, branch, rest));
+			return 0;
+		}
+		case "import": {
+			const { store, branch } = openStore(cwd);
+			const msg = importBundle(store, branch, rest);
+			out(msg);
+			return msg.startsWith("handoff: imported") || msg.startsWith("handoff: dry run") ? 0 : 1;
+		}
+		case "prune":
+			cmdPrune(cwd, rest);
+			return 0;
 		case "history":
 			out(describeHistory(openStore(cwd).store));
 			return 0;

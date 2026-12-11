@@ -77,3 +77,75 @@ test("history lists snapshots, diff compares, restore is undoable", () => {
 		prev === undefined ? delete process.env.CLAUDE_HANDOFF_DIR : (process.env.CLAUDE_HANDOFF_DIR = prev);
 	}
 });
+
+test("export then import moves handoff, knowledge and pins; bad bundles are rejected", () => {
+	const { HandoffStore } = require("../dist/store.js");
+	const { exportBundle, importBundle } = require("../dist/transfer.js");
+	const fs = require("node:fs");
+	const prev = process.env.CLAUDE_HANDOFF_DIR;
+	const mk = (name) => {
+		const dir = mkdtempSync(join(tmpdir(), `handoff-${name}-`));
+		process.env.CLAUDE_HANDOFF_DIR = dir;
+		const store = HandoffStore.forCwdAndBranch(dir, "main");
+		store.initSync();
+		return { dir, store };
+	};
+	try {
+		const a = mk("a");
+		a.store.writeHandoff("# Current Goal\n- ship the export feature today", { snapshot: true });
+		a.store.appendProjectKnowledge("Conventions", "use tabs for indentation");
+		a.store.appendPinned("never edit dist by hand");
+		const file = join(a.dir, "bundle.json");
+		assert.match(exportBundle(a.store, a.dir, "main", [file]), /exported/);
+		assert.match(exportBundle(a.store, a.dir, "main", [file]), /already exists/);
+
+		const b = mk("b");
+		assert.match(importBundle(b.store, "main", [file, "--dry-run"]), /dry run/);
+		assert.match(importBundle(b.store, "main", [file]), /imported/);
+		assert.match(b.store.readHandoff(), /ship the export feature/);
+		assert.ok(b.store.readProjectKnowledge().includes("use tabs for indentation"));
+		assert.ok(b.store.pinnedNotes().some((p) => p.includes("never edit dist by hand")));
+
+		const bad = join(b.dir, "bad.json");
+		fs.writeFileSync(bad, '{"format":"nope"}');
+		assert.match(importBundle(b.store, "main", [bad]), /not a claude-handoff-bundle/);
+		assert.match(importBundle(b.store, "main", [join(b.dir, "missing.json")]), /not found/);
+	} finally {
+		prev === undefined ? delete process.env.CLAUDE_HANDOFF_DIR : (process.env.CLAUDE_HANDOFF_DIR = prev);
+	}
+});
+
+test("prune archives only stores of deleted, idle branches; merged branches are detected", () => {
+	const { execSync } = require("node:child_process");
+	const fs = require("node:fs");
+	const { HandoffStore } = require("../dist/store.js");
+	const { findStaleStores, archiveStores, mergedBranches } = require("../dist/maintenance.js");
+	const prev = process.env.CLAUDE_HANDOFF_DIR;
+	const home = mkdtempSync(join(tmpdir(), "handoff-prune-home-"));
+	const repo = mkdtempSync(join(tmpdir(), "handoff-prune-repo-"));
+	process.env.CLAUDE_HANDOFF_DIR = home;
+	const sh = (c) => execSync(c, { cwd: repo, stdio: "ignore" });
+	try {
+		sh("git init -q -b main && git config user.email a@b.c && git config user.name t && git commit -q --allow-empty -m init");
+		sh("git branch feature-done && git branch feature-live");
+		const body = "# Current Goal\n- real content that is long enough to count";
+		const gone = HandoffStore.forCwdAndBranch(repo, "deleted-branch");
+		gone.initSync();
+		gone.writeHandoff(body, { snapshot: false });
+		const live = HandoffStore.forCwdAndBranch(repo, "feature-live");
+		live.initSync();
+		live.writeHandoff(body, { snapshot: false });
+
+		assert.deepStrictEqual(findStaleStores(repo, "main", 30), [], "recent stores are kept");
+		const stale = findStaleStores(repo, "main", 0);
+		assert.deepStrictEqual(stale.map((s) => s.branch), ["deleted-branch"]);
+		assert.deepStrictEqual(archiveStores(repo, stale), ["deleted-branch"]);
+		assert.ok(!fs.existsSync(gone.root), "moved out of the scanned location");
+		assert.ok(fs.existsSync(live.root), "branch still in git is untouched");
+
+		const merged = mergedBranches(repo);
+		assert.ok(merged.has("feature-done") && !merged.has("main"));
+	} finally {
+		prev === undefined ? delete process.env.CLAUDE_HANDOFF_DIR : (process.env.CLAUDE_HANDOFF_DIR = prev);
+	}
+});

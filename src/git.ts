@@ -108,7 +108,7 @@ export function detectBranch(cwd: string, fallback = "default"): string {
  */
 export function activeGitBranches(cwd: string): Set<string> | null {
 	try {
-		const refs = execSync("git for-each-ref --format=%(refname) refs/heads refs/remotes", {
+		const refs = execSync("git for-each-ref --format='%(refname)' refs/heads refs/remotes", {
 			cwd,
 			stdio: ["ignore", "pipe", "ignore"],
 			encoding: "utf8",

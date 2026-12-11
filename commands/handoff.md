@@ -1,6 +1,6 @@
 ---
 description: Inspect and control the branch handoff and shared project knowledge
-argument-hint: "[status | doctor | history | diff [n] | restore <n> | show | flush | clear | pause | resume | pin <rule> | unpin <text> | project [refresh|accept|reject|add|forget]]"
+argument-hint: "[status | doctor | history | diff [n] | restore <n> | prune | export [file] | import <file> | show | flush | clear | pause | resume | pin <rule> | unpin <text> | project [refresh|accept|reject|add|forget]]"
 allowed-tools: Bash(node:*)
 ---
 

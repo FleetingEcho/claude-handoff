@@ -35,6 +35,7 @@ exports.storeHome = storeHome;
 exports.storeHomeFallback = storeHomeFallback;
 exports.pathSlug = pathSlug;
 exports.branchSlug = branchSlug;
+exports.readMetaBranch = readMetaBranch;
 exports.resolveStoreRoot = resolveStoreRoot;
 exports.migrateProjectKey = migrateProjectKey;
 exports.orphanSubdirStores = orphanSubdirStores;

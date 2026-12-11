@@ -217,7 +217,7 @@ function encodedBranchSlug(branch: string): string {
 }
 
 /** Read just the `branch` field from a store's meta.json, or null if absent/unreadable. */
-function readMetaBranch(metaPath: string): string | null {
+export function readMetaBranch(metaPath: string): string | null {
 	try {
 		const m = JSON.parse(readFileSync(metaPath, "utf8")) as Partial<Meta>;
 		return typeof m.branch === "string" && m.branch ? m.branch : null;
