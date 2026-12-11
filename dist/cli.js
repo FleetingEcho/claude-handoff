@@ -14,7 +14,9 @@ const node_crypto_1 = require("node:crypto");
 const node_path_1 = require("node:path");
 const git_1 = require("./git");
 const hookstate_1 = require("./hookstate");
+const doctor_1 = require("./doctor");
 const llm_1 = require("./llm");
+const refreshstatus_1 = require("./refreshstatus");
 const refresh_1 = require("./refresh");
 const store_1 = require("./store");
 const summarizer_1 = require("./summarizer");
@@ -57,6 +59,7 @@ function cmdStatus(cwd) {
         `project:   ${store.readProjectKnowledge().split("\n").filter((l) => l.startsWith("- ")).length} known fact(s), ${store.pinnedNotes().length} pinned rule(s)`,
         `review:    ${pending.length} suggestion(s) awaiting review`,
         // Token counts stay 0: a headless CLI call reports no usage back to us.
+        ...((0, refreshstatus_1.describeRefresh)((0, refreshstatus_1.readRefreshStatus)(store.root)) ? [`refresh:   ${(0, refreshstatus_1.describeRefresh)((0, refreshstatus_1.readRefreshStatus)(store.root))}`] : []),
         `summaries: ${store.meta.summarizerUsage.calls} refresh call(s) so far`,
         ...(orphans.length
             ? [
@@ -302,6 +305,7 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   resume                     start recording again
   pin <rule>                 add a hard rule the summarizer may never rewrite
   unpin <text>               remove a pinned rule
+  doctor [--live]            self-check: store, claude CLI, hooks, last refresh
   project                    review pending project-knowledge suggestions
   project refresh [--all]    mine changed branch handoffs for suggestions
   project show               print reviewed project knowledge
@@ -320,6 +324,11 @@ async function runCli(argv, cwd) {
         case "status":
             cmdStatus(cwd);
             return 0;
+        case "doctor": {
+            const { text, failed } = await (0, doctor_1.runDoctor)(cwd, rest.includes("--live"));
+            out(text);
+            return failed ? 1 : 0;
+        }
         case "show":
             cmdShow(cwd);
             return 0;

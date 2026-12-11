@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { activeGitBranches, detectBranch, resolveProjectRoot } from "./git";
 import { clearPause, readPause, writePause } from "./hookstate";
+import { runDoctor } from "./doctor";
 import { callLlm } from "./llm";
+import { describeRefresh, readRefreshStatus } from "./refreshstatus";
 import { acquireRefreshLock, pendingStats, refreshNow, REFRESH_TIMEOUT_MS } from "./refresh";
 import {
 	HandoffStore,
@@ -71,6 +73,7 @@ function cmdStatus(cwd: string): void {
 			`project:   ${store.readProjectKnowledge().split("\n").filter((l) => l.startsWith("- ")).length} known fact(s), ${store.pinnedNotes().length} pinned rule(s)`,
 			`review:    ${pending.length} suggestion(s) awaiting review`,
 			// Token counts stay 0: a headless CLI call reports no usage back to us.
+			...(describeRefresh(readRefreshStatus(store.root)) ? [`refresh:   ${describeRefresh(readRefreshStatus(store.root))}`] : []),
 			`summaries: ${store.meta.summarizerUsage.calls} refresh call(s) so far`,
 			...(orphans.length
 				? [
@@ -328,6 +331,7 @@ const USAGE = `handoff — persistent branch handoffs and reviewed project knowl
   resume                     start recording again
   pin <rule>                 add a hard rule the summarizer may never rewrite
   unpin <text>               remove a pinned rule
+  doctor [--live]            self-check: store, claude CLI, hooks, last refresh
   project                    review pending project-knowledge suggestions
   project refresh [--all]    mine changed branch handoffs for suggestions
   project show               print reviewed project knowledge
@@ -347,6 +351,11 @@ export async function runCli(argv: string[], cwd: string): Promise<number> {
 		case "status":
 			cmdStatus(cwd);
 			return 0;
+		case "doctor": {
+			const { text, failed } = await runDoctor(cwd, rest.includes("--live"));
+			out(text);
+			return failed ? 1 : 0;
+		}
 		case "show":
 			cmdShow(cwd);
 			return 0;

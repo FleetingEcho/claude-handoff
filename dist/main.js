@@ -12,6 +12,7 @@ const hook_1 = require("./hook");
 const git_1 = require("./git");
 const llm_1 = require("./llm");
 const refresh_1 = require("./refresh");
+const refreshstatus_1 = require("./refreshstatus");
 const store_1 = require("./store");
 /** Path this process was started from; background refreshes re-enter through it. */
 const ENTRY = __filename;
@@ -29,9 +30,12 @@ async function internalRefresh(argv) {
     if (!release)
         return 0; // another refresh is already folding these events
     try {
-        await (0, refresh_1.refreshNow)(store);
+        const outcome = await (0, refresh_1.refreshNow)(store);
+        if (!outcome.skipped)
+            (0, refreshstatus_1.recordRefresh)(store.root, true);
     }
     catch (err) {
+        (0, refreshstatus_1.recordRefresh)(store.root, false, err.message);
         if (process.env.CLAUDE_HANDOFF_DEBUG)
             process.stderr.write(`[claude-handoff] refresh failed: ${err.message}\n`);
         return 1;

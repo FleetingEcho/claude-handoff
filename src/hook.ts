@@ -13,6 +13,7 @@ import { buildInjection } from "./context";
 import { isPausedForSession, readHookState, updateHookState } from "./hookstate";
 import { isChildProcess } from "./llm";
 import { pendingStats, shouldAutoRefresh, spawnBackgroundRefresh } from "./refresh";
+import { readRefreshStatus } from "./refreshstatus";
 import { HandoffStore, migrateProjectKey, storeHomeFallback } from "./store";
 import { collectSince } from "./transcript";
 
@@ -50,10 +51,16 @@ function emitContext(event: string, text: string, systemMessage?: string): void 
 }
 
 /** One-line user-facing warning when the store root had to fall back. */
-function fallbackWarning(): string | undefined {
+function fallbackWarning(store: HandoffStore): string | undefined {
+	const last = readRefreshStatus(store.root);
+	const refresh =
+		last && !last.ok && last.failures >= 2
+			? `claude-handoff: the last ${last.failures} background refreshes failed (${last.error}). Run \`/handoff doctor\`.`
+			: undefined;
 	const fb = storeHomeFallback();
-	if (!fb) return undefined;
-	return `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
+	if (!fb) return refresh;
+	const fbText = `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
+	return [refresh, fbText].filter(Boolean).join(" ");
 }
 
 /**
@@ -111,7 +118,7 @@ export async function runHook(input: HookInput, entry: string): Promise<void> {
 			// transcript; appending them again is pure duplicate context.
 			const prior = readHookState(store.root).injected[input.session_id ?? "unknown"];
 			if (input.source === "resume" && injection && prior === injection.hash) return;
-			const warning = fallbackWarning();
+			const warning = fallbackWarning(store);
 			if (!injection) {
 				// Nothing to inject, but a degraded store must still be visible.
 				if (warning) process.stdout.write(`${JSON.stringify({ systemMessage: warning })}\n`);

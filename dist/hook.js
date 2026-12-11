@@ -16,6 +16,7 @@ const context_1 = require("./context");
 const hookstate_1 = require("./hookstate");
 const llm_1 = require("./llm");
 const refresh_1 = require("./refresh");
+const refreshstatus_1 = require("./refreshstatus");
 const store_1 = require("./store");
 const transcript_1 = require("./transcript");
 const DEBUG = () => !!process.env.CLAUDE_HANDOFF_DEBUG;
@@ -36,11 +37,16 @@ function emitContext(event, text, systemMessage) {
     process.stdout.write(`${JSON.stringify({ ...(systemMessage ? { systemMessage } : {}), hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`);
 }
 /** One-line user-facing warning when the store root had to fall back. */
-function fallbackWarning() {
+function fallbackWarning(store) {
+    const last = (0, refreshstatus_1.readRefreshStatus)(store.root);
+    const refresh = last && !last.ok && last.failures >= 2
+        ? `claude-handoff: the last ${last.failures} background refreshes failed (${last.error}). Run \`/handoff doctor\`.`
+        : undefined;
     const fb = (0, store_1.storeHomeFallback)();
     if (!fb)
-        return undefined;
-    return `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
+        return refresh;
+    const fbText = `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
+    return [refresh, fbText].filter(Boolean).join(" ");
 }
 /**
  * Read whatever the transcript gained since the last hook and append it as one
@@ -97,7 +103,7 @@ async function runHook(input, entry) {
             const prior = (0, hookstate_1.readHookState)(store.root).injected[input.session_id ?? "unknown"];
             if (input.source === "resume" && injection && prior === injection.hash)
                 return;
-            const warning = fallbackWarning();
+            const warning = fallbackWarning(store);
             if (!injection) {
                 // Nothing to inject, but a degraded store must still be visible.
                 if (warning)

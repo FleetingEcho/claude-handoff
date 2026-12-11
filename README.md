@@ -165,6 +165,8 @@ Claude Code hooks are separate short-lived processes, so this port differs from 
 
 **Scheduling.** pi serialized refreshes in an in-process queue; here the queue is a lock file in the branch store with PID and age-based staleness detection. Refreshes run in a detached background process, so no hook ever blocks a turn, compaction, or quit. Events stay durable in `events.jsonl` regardless, so a skipped or failed refresh only delays a fold — it never loses material.
 
+**Health.** `/handoff doctor` checks the store, the `claude` binary, the hook declarations and a real hook run, and the last background refresh (`--live` also makes one real model call). A refresh that fails is recorded and shown in `/handoff status`; after two in a row a warning appears at session start.
+
 **Store location.** If `~/.agent/agent-handoff` (or `CLAUDE_HANDOFF_DIR`) cannot be written, the plugin falls back to a private temp directory and warns at session start and in `handoff status`, instead of silently doing nothing.
 
 **Injection.** pi rewrote the message array on every request; hook context is *appended* to the conversation permanently instead, so it must be injected sparingly. The documents are supplied at `SessionStart` — which also covers resume, `/clear`, and the session that continues after a compaction — (skipped on `resume` when the identical documents are already in that session; empty sections are stripped), and at most once more, on the first prompt, if `SessionStart` had nothing to give because the store was still empty. Re-injecting on every change was measured at ~94k tokens of duplicated context across a 60-turn session, and mid-session the model has already lived through the work the handoff summarises.

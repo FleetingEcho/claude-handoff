@@ -10,6 +10,7 @@ import { readStdin, runHook, type HookInput } from "./hook";
 import { detectBranch, resolveProjectRoot } from "./git";
 import { isChildProcess } from "./llm";
 import { acquireRefreshLock, refreshNow } from "./refresh";
+import { recordRefresh } from "./refreshstatus";
 import { HandoffStore, migrateProjectKey } from "./store";
 
 /** Path this process was started from; background refreshes re-enter through it. */
@@ -28,8 +29,10 @@ async function internalRefresh(argv: string[]): Promise<number> {
 	const release = acquireRefreshLock(store);
 	if (!release) return 0; // another refresh is already folding these events
 	try {
-		await refreshNow(store);
+		const outcome = await refreshNow(store);
+		if (!outcome.skipped) recordRefresh(store.root, true);
 	} catch (err) {
+		recordRefresh(store.root, false, (err as Error).message);
 		if (process.env.CLAUDE_HANDOFF_DEBUG) process.stderr.write(`[claude-handoff] refresh failed: ${(err as Error).message}\n`);
 		return 1;
 	} finally {

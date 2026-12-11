@@ -28,3 +28,23 @@ test("stripEmptySections drops bodiless headings only", () => {
 	const out = stripEmptySections("# A\n\n# B\n- x\n\n# C\n");
 	assert.strictEqual(out.trim(), "# B\n- x");
 });
+
+test("refresh status records consecutive failures and resets on success", () => {
+	const { recordRefresh, readRefreshStatus } = require("../dist/refreshstatus.js");
+	const dir = mkdtempSync(join(tmpdir(), "handoff-rs-"));
+	assert.strictEqual(readRefreshStatus(dir), null);
+	recordRefresh(dir, false, "boom");
+	recordRefresh(dir, false, "boom2");
+	assert.deepStrictEqual([readRefreshStatus(dir).failures, readRefreshStatus(dir).error], [2, "boom2"]);
+	recordRefresh(dir, true);
+	assert.strictEqual(readRefreshStatus(dir).failures, 0);
+});
+
+test("doctor reports a broken claude CLI and exits non-zero", () => {
+	const r = require("node:child_process").spawnSync(process.execPath, ["dist/main.js", "doctor"], {
+		encoding: "utf8",
+		env: { ...process.env, CLAUDE_HANDOFF_CLI: "/nonexistent/claude" },
+	});
+	assert.strictEqual(r.status, 1);
+	assert.match(r.stdout, /✗ claude cli/);
+});
