@@ -1,6 +1,6 @@
 {
 	"name": "claude-handoff",
-	"version": "1.1.1",
+	"version": "1.2.0",
 	"description": "Persistent working memory for Claude Code: one automatically maintained handoff per git branch, plus reviewed project-wide knowledge injected on every branch.",
 	"author": {
 		"name": "FleetingEcho"

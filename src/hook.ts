@@ -13,7 +13,7 @@ import { buildInjection } from "./context";
 import { isPausedForSession, readHookState, updateHookState } from "./hookstate";
 import { isChildProcess } from "./llm";
 import { pendingStats, shouldAutoRefresh, spawnBackgroundRefresh } from "./refresh";
-import { HandoffStore, migrateProjectKey } from "./store";
+import { HandoffStore, migrateProjectKey, storeHomeFallback } from "./store";
 import { collectSince } from "./transcript";
 
 /** The subset of the hook payload this plugin uses. */
@@ -43,10 +43,17 @@ function openStore(cwd: string): { store: HandoffStore; projectRoot: string; bra
 }
 
 /** Emit context back to Claude Code. */
-function emitContext(event: string, text: string): void {
+function emitContext(event: string, text: string, systemMessage?: string): void {
 	process.stdout.write(
-		`${JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`,
+		`${JSON.stringify({ ...(systemMessage ? { systemMessage } : {}), hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`,
 	);
+}
+
+/** One-line user-facing warning when the store root had to fall back. */
+function fallbackWarning(): string | undefined {
+	const fb = storeHomeFallback();
+	if (!fb) return undefined;
+	return `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
 }
 
 /**
@@ -100,8 +107,17 @@ export async function runHook(input: HookInput, entry: string): Promise<void> {
 			// Fires for startup, resume, /clear, and the session that continues
 			// after a compaction — every point where context was just rebuilt.
 			const injection = buildInjection(store);
-			if (!injection) return;
-			emitContext("SessionStart", injection.text);
+			// A resumed session already carries the identical documents in its
+			// transcript; appending them again is pure duplicate context.
+			const prior = readHookState(store.root).injected[input.session_id ?? "unknown"];
+			if (input.source === "resume" && injection && prior === injection.hash) return;
+			const warning = fallbackWarning();
+			if (!injection) {
+				// Nothing to inject, but a degraded store must still be visible.
+				if (warning) process.stdout.write(`${JSON.stringify({ systemMessage: warning })}\n`);
+				return;
+			}
+			emitContext("SessionStart", injection.text, warning);
 			updateHookState(store.root, (s) => {
 				s.injected[input.session_id ?? "unknown"] = injection.hash;
 			});

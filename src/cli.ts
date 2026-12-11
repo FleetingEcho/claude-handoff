@@ -21,6 +21,7 @@ import {
 	listBranchDocs,
 	migrateProjectKey,
 	storeHome,
+	storeHomeFallback,
 	type ProjectCandidate,
 	type ProjectSection,
 } from "./store";
@@ -61,6 +62,9 @@ function cmdStatus(cwd: string): void {
 			`project:   ${projectRoot}`,
 			`branch:    ${branch}`,
 			`store:     ${store.root}`,
+			...(storeHomeFallback()
+				? [`WARNING:   ${storeHomeFallback()!.wanted} is not writable (${storeHomeFallback()!.reason}); using a temporary store. Fix its ownership or set CLAUDE_HANDOFF_DIR.`]
+				: []),
 			`recording: ${pause ? `PAUSED since ${pause.pausedAt} — run \`handoff resume\` to record again` : "yes"}`,
 			`handoff:   ${HandoffStore.hasRealContent(handoff) ? `${handoff.length} chars` : "empty"}`,
 			`pending:   ${stats.turns} turn(s), ~${stats.chars} chars awaiting refresh`,

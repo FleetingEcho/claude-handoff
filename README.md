@@ -148,7 +148,7 @@ All optional, read from the environment of the Claude Code process:
 | Variable | Default | Effect |
 |---|---|---|
 | `AGENT_HANDOFF_DIR` | `~/.agent/agent-handoff` | Store root, shared with the other handoff ports |
-| `CLAUDE_HANDOFF_MODEL` | the CLI's default | Model used for background summaries, e.g. `haiku` |
+| `CLAUDE_HANDOFF_MODEL` | `haiku` | Model used for background summaries; `default` uses the CLI's own default |
 | `CLAUDE_HANDOFF_CLI` | `claude` | Absolute path to the CLI, when it is not on the hooks' `PATH` |
 | `CLAUDE_HANDOFF_THRESHOLD_TURNS` | `20` | Turns of material before an automatic refresh |
 | `CLAUDE_HANDOFF_THRESHOLD_CHARS` | `24000` | Character safety valve for unusually large turns |
@@ -165,7 +165,9 @@ Claude Code hooks are separate short-lived processes, so this port differs from 
 
 **Scheduling.** pi serialized refreshes in an in-process queue; here the queue is a lock file in the branch store with PID and age-based staleness detection. Refreshes run in a detached background process, so no hook ever blocks a turn, compaction, or quit. Events stay durable in `events.jsonl` regardless, so a skipped or failed refresh only delays a fold — it never loses material.
 
-**Injection.** pi rewrote the message array on every request; hook context is *appended* to the conversation permanently instead, so it must be injected sparingly. The documents are supplied at `SessionStart` — which also covers resume, `/clear`, and the session that continues after a compaction — and at most once more, on the first prompt, if `SessionStart` had nothing to give because the store was still empty. Re-injecting on every change was measured at ~94k tokens of duplicated context across a 60-turn session, and mid-session the model has already lived through the work the handoff summarises.
+**Store location.** If `~/.agent/agent-handoff` (or `CLAUDE_HANDOFF_DIR`) cannot be written, the plugin falls back to a private temp directory and warns at session start and in `handoff status`, instead of silently doing nothing.
+
+**Injection.** pi rewrote the message array on every request; hook context is *appended* to the conversation permanently instead, so it must be injected sparingly. The documents are supplied at `SessionStart` — which also covers resume, `/clear`, and the session that continues after a compaction — (skipped on `resume` when the identical documents are already in that session; empty sections are stripped), and at most once more, on the first prompt, if `SessionStart` had nothing to give because the store was still empty. Re-injecting on every change was measured at ~94k tokens of duplicated context across a 60-turn session, and mid-session the model has already lived through the work the handoff summarises.
 
 There is no status line: Claude Code has no plugin-contributed status line, and the pi extension did not use one either.
 

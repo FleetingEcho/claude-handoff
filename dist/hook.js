@@ -32,8 +32,15 @@ function openStore(cwd) {
     return { store, projectRoot, branch };
 }
 /** Emit context back to Claude Code. */
-function emitContext(event, text) {
-    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`);
+function emitContext(event, text, systemMessage) {
+    process.stdout.write(`${JSON.stringify({ ...(systemMessage ? { systemMessage } : {}), hookSpecificOutput: { hookEventName: event, additionalContext: text } })}\n`);
+}
+/** One-line user-facing warning when the store root had to fall back. */
+function fallbackWarning() {
+    const fb = (0, store_1.storeHomeFallback)();
+    if (!fb)
+        return undefined;
+    return `claude-handoff: cannot write ${fb.wanted} (${fb.reason}); using ${fb.actual} instead — handoffs may not survive a reboot. Fix the directory's ownership or set CLAUDE_HANDOFF_DIR to a writable path.`;
 }
 /**
  * Read whatever the transcript gained since the last hook and append it as one
@@ -85,9 +92,19 @@ async function runHook(input, entry) {
             // Fires for startup, resume, /clear, and the session that continues
             // after a compaction — every point where context was just rebuilt.
             const injection = (0, context_1.buildInjection)(store);
-            if (!injection)
+            // A resumed session already carries the identical documents in its
+            // transcript; appending them again is pure duplicate context.
+            const prior = (0, hookstate_1.readHookState)(store.root).injected[input.session_id ?? "unknown"];
+            if (input.source === "resume" && injection && prior === injection.hash)
                 return;
-            emitContext("SessionStart", injection.text);
+            const warning = fallbackWarning();
+            if (!injection) {
+                // Nothing to inject, but a degraded store must still be visible.
+                if (warning)
+                    process.stdout.write(`${JSON.stringify({ systemMessage: warning })}\n`);
+                return;
+            }
+            emitContext("SessionStart", injection.text, warning);
             (0, hookstate_1.updateHookState)(store.root, (s) => {
                 s.injected[input.session_id ?? "unknown"] = injection.hash;
             });

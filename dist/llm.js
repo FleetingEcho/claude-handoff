@@ -18,8 +18,14 @@ exports.isChildProcess = isChildProcess;
 const node_child_process_1 = require("node:child_process");
 /** Marks a process spawned by this plugin. Hooks no-op when it is set. */
 exports.CHILD_ENV = "CLAUDE_HANDOFF_CHILD";
-/** Optional override, e.g. CLAUDE_HANDOFF_MODEL=haiku. Defaults to the CLI's own default. */
-const CONFIGURED_MODEL = process.env.CLAUDE_HANDOFF_MODEL?.trim();
+/**
+ * Summaries are plain document rewrites, so a small fast model is plenty and far
+ * cheaper than the session's own. Override with CLAUDE_HANDOFF_MODEL=<model>, or
+ * CLAUDE_HANDOFF_MODEL=default to use whatever the CLI would pick.
+ */
+const DEFAULT_MODEL = "haiku";
+const MODEL_ENV = process.env.CLAUDE_HANDOFF_MODEL?.trim();
+const CONFIGURED_MODEL = MODEL_ENV === "default" ? undefined : MODEL_ENV || DEFAULT_MODEL;
 /** Binary to invoke; override when `claude` is not on PATH for hook processes. */
 const CLI = process.env.CLAUDE_HANDOFF_CLI?.trim() || "claude";
 function isChildProcess() {
@@ -34,7 +40,7 @@ function isChildProcess() {
  * a background summarization edit the user's repository.
  */
 const callLlm = (systemPrompt, userText, timeoutMs, abortSignal) => new Promise((resolve, reject) => {
-    const args = ["-p", "--output-format", "text", "--max-turns", "1", "--no-session-persistence", "--tools", "", "--append-system-prompt", systemPrompt];
+    const args = ["-p", "--output-format", "text", "--max-turns", "1", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--append-system-prompt", systemPrompt];
     if (CONFIGURED_MODEL)
         args.push("--model", CONFIGURED_MODEL);
     const child = (0, node_child_process_1.spawn)(CLI, args, {

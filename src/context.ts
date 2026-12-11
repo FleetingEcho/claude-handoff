@@ -16,10 +16,25 @@ export interface Injection {
 	hash: string;
 }
 
+/** Drop headings that have no body: they cost tokens and say nothing. */
+export function stripEmptySections(doc: string): string {
+	const lines = doc.split("\n");
+	const out: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		if (/^#{1,6}\s/.test(lines[i])) {
+			let j = i + 1;
+			while (j < lines.length && lines[j].trim() === "") j++;
+			if (j >= lines.length || /^#{1,6}\s/.test(lines[j])) continue; // nothing under it
+		}
+		out.push(lines[i]);
+	}
+	return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 /** Build the context block, or null when there is nothing worth injecting. */
 export function buildInjection(store: HandoffStore): Injection | null {
-	const handoff = store.readHandoff();
-	const projectKnowledge = store.readProjectKnowledge();
+	const handoff = stripEmptySections(store.readHandoff());
+	const projectKnowledge = stripEmptySections(store.readProjectKnowledge());
 	const pins = store.pinnedNotes();
 	if (!HandoffStore.hasRealContent(handoff) && !HandoffStore.hasRealContent(projectKnowledge) && pins.length === 0) return null;
 
@@ -38,7 +53,7 @@ export function buildInjection(store: HandoffStore): Injection | null {
 		: "";
 	const pinned = pins.length ? `\n\n<pinned-rules>\n${pins.join("\n")}\n</pinned-rules>` : "";
 
-	const text = `The branch handoff and shared project knowledge follow. The branch handoff describes current task state. Project knowledge describes durable architecture, conventions, workflows, decisions, and pitfalls shared by every branch. Pinned rules are user-managed hard constraints. Use all three as authoritative prior context; do not confuse project-wide knowledge with current branch progress.
+	const text = `Prior context. Branch handoff = current task state; project knowledge = durable facts shared by all branches; pinned rules = hard constraints. Treat all as authoritative; do not confuse project knowledge with branch progress.
 
 <branch-handoff file="${store.handoffPath}">
 

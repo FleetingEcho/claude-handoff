@@ -1,6 +1,6 @@
 {
 	"name": "@fleetingecho/claude-handoff",
-	"version": "1.1.1",
+	"version": "1.2.0",
 	"description": "Automatic per-branch handoffs and reviewed project-wide knowledge for Claude Code, stored outside the repository and shared with pi-handoff.",
 	"license": "MIT",
 	"repository": {
@@ -22,7 +22,6 @@
 		"skills",
 		".claude-plugin",
 		"README.md",
-		"DESIGN.md",
 		"scripts"
 	],
 	"keywords": [
@@ -39,7 +38,8 @@
 	"scripts": {
 		"build": "tsc && node scripts/postbuild.mjs",
 		"typecheck": "tsc --noEmit",
-		"check": "npm run typecheck && npm run build",
+		"test": "node --test test/*.test.js",
+		"check": "npm run typecheck && npm run build && npm test",
 		"prepublishOnly": "npm run check"
 	},
 	"devDependencies": {

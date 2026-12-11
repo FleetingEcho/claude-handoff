@@ -30,8 +30,8 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 const CONFIG_DIR_NAME = ".pi";
 import { redact } from "./redact";
@@ -131,12 +131,42 @@ const HANDOFF_SKELETON = `${HANDOFF_SECTIONS.map((s) => `# ${s}\n`).join("\n")}`
  * other agents can read the handoff documents too.
  */
 export function storeHome(): string {
-	const override = (process.env.AGENT_HANDOFF_DIR ?? process.env.CLAUDE_HANDOFF_DIR)?.trim();
+	if (resolvedHome) return resolvedHome.path;
+	const override = (process.env.AGENT_HANDOFF_DIR?.trim() || process.env.CLAUDE_HANDOFF_DIR?.trim());
+	let wanted: string;
 	if (override) {
 		const expanded = override.startsWith("~") ? join(homedir(), override.slice(1)) : override;
-		return isAbsolute(expanded) ? expanded : resolve(expanded);
+		wanted = isAbsolute(expanded) ? expanded : resolve(expanded);
+	} else {
+		wanted = join(homedir(), ".agent", "agent-handoff");
 	}
-	return join(homedir(), ".agent", "agent-handoff");
+	try {
+		mkdirSync(wanted, { recursive: true });
+		accessSync(wanted, fsConstants.W_OK);
+		resolvedHome = { path: wanted };
+	} catch (err) {
+		// A read-only, root-owned, locked or managed home directory must not turn
+		// the plugin into a silent no-op. Fall back to a private directory that is
+		// writable by construction and say so (see `storeHomeFallback`).
+		const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+		const fallback = join(tmpdir(), `agent-handoff-${uid}`);
+		try {
+			mkdirSync(fallback, { recursive: true, mode: 0o700 });
+			resolvedHome = { path: fallback, fallback: { wanted, reason: (err as NodeJS.ErrnoException).code ?? (err as Error).message } };
+		} catch {
+			// Nothing writable at all: keep the requested path so the real error surfaces.
+			resolvedHome = { path: wanted };
+		}
+	}
+	return resolvedHome.path;
+}
+
+let resolvedHome: { path: string; fallback?: { wanted: string; reason: string } } | undefined;
+
+/** Set when the preferred store root was unusable and a temporary one is in use. */
+export function storeHomeFallback(): { wanted: string; actual: string; reason: string } | null {
+	storeHome();
+	return resolvedHome?.fallback ? { ...resolvedHome.fallback, actual: resolvedHome.path } : null;
 }
 
 /**

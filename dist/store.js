@@ -32,6 +32,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HANDOFF_SKELETON = exports.HandoffStore = exports.NEW_EVENTS_CAP_CHARS = exports.HANDOFF_CAP_CHARS = exports.PROJECT_KNOWLEDGE_CAP_CHARS = exports.PROJECT_SECTIONS = exports.HANDOFF_SECTIONS = void 0;
 exports.storeHome = storeHome;
+exports.storeHomeFallback = storeHomeFallback;
 exports.pathSlug = pathSlug;
 exports.branchSlug = branchSlug;
 exports.resolveStoreRoot = resolveStoreRoot;
@@ -131,12 +132,44 @@ exports.HANDOFF_SKELETON = HANDOFF_SKELETON;
  * other agents can read the handoff documents too.
  */
 function storeHome() {
-    const override = (process.env.AGENT_HANDOFF_DIR ?? process.env.CLAUDE_HANDOFF_DIR)?.trim();
+    if (resolvedHome)
+        return resolvedHome.path;
+    const override = (process.env.AGENT_HANDOFF_DIR?.trim() || process.env.CLAUDE_HANDOFF_DIR?.trim());
+    let wanted;
     if (override) {
         const expanded = override.startsWith("~") ? (0, node_path_1.join)((0, node_os_1.homedir)(), override.slice(1)) : override;
-        return (0, node_path_1.isAbsolute)(expanded) ? expanded : (0, node_path_1.resolve)(expanded);
+        wanted = (0, node_path_1.isAbsolute)(expanded) ? expanded : (0, node_path_1.resolve)(expanded);
     }
-    return (0, node_path_1.join)((0, node_os_1.homedir)(), ".agent", "agent-handoff");
+    else {
+        wanted = (0, node_path_1.join)((0, node_os_1.homedir)(), ".agent", "agent-handoff");
+    }
+    try {
+        (0, node_fs_1.mkdirSync)(wanted, { recursive: true });
+        (0, node_fs_1.accessSync)(wanted, node_fs_1.constants.W_OK);
+        resolvedHome = { path: wanted };
+    }
+    catch (err) {
+        // A read-only, root-owned, locked or managed home directory must not turn
+        // the plugin into a silent no-op. Fall back to a private directory that is
+        // writable by construction and say so (see `storeHomeFallback`).
+        const uid = typeof process.getuid === "function" ? String(process.getuid()) : "user";
+        const fallback = (0, node_path_1.join)((0, node_os_1.tmpdir)(), `agent-handoff-${uid}`);
+        try {
+            (0, node_fs_1.mkdirSync)(fallback, { recursive: true, mode: 0o700 });
+            resolvedHome = { path: fallback, fallback: { wanted, reason: err.code ?? err.message } };
+        }
+        catch {
+            // Nothing writable at all: keep the requested path so the real error surfaces.
+            resolvedHome = { path: wanted };
+        }
+    }
+    return resolvedHome.path;
+}
+let resolvedHome;
+/** Set when the preferred store root was unusable and a temporary one is in use. */
+function storeHomeFallback() {
+    storeHome();
+    return resolvedHome?.fallback ? { ...resolvedHome.fallback, actual: resolvedHome.path } : null;
 }
 /**
  * Pre-v0.3.6 store root: ~/.pi/agent/claude-handoff. Used only by the one-time

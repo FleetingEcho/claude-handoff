@@ -48,6 +48,9 @@ function cmdStatus(cwd) {
         `project:   ${projectRoot}`,
         `branch:    ${branch}`,
         `store:     ${store.root}`,
+        ...((0, store_1.storeHomeFallback)()
+            ? [`WARNING:   ${(0, store_1.storeHomeFallback)().wanted} is not writable (${(0, store_1.storeHomeFallback)().reason}); using a temporary store. Fix its ownership or set CLAUDE_HANDOFF_DIR.`]
+            : []),
         `recording: ${pause ? `PAUSED since ${pause.pausedAt} — run \`handoff resume\` to record again` : "yes"}`,
         `handoff:   ${store_1.HandoffStore.hasRealContent(handoff) ? `${handoff.length} chars` : "empty"}`,
         `pending:   ${stats.turns} turn(s), ~${stats.chars} chars awaiting refresh`,
